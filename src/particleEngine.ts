@@ -3,6 +3,7 @@ import { getGeneratorPoint, type GeneratorType } from "./generators";
 import { availableEffects, type ParticleEffect } from "./effects";
 import { createStudio2DRuntime, type FxParticle } from "./studio2d/runtime";
 import { DEFAULT_STUDIO2D, type Studio2DSettings } from "./studio2d/types";
+import { createAppearanceRuntime } from "./studio2d/appearance";
 import {
   motionAcceleration,
   MOTION_STYLES,
@@ -96,6 +97,7 @@ interface Pointer {
 }
 
 interface DrawFlags {
+  appearance: boolean;
   lock: boolean;
   gradient: boolean;
   light: boolean;
@@ -261,6 +263,7 @@ export function startParticleEngine(
 
   // Shape-Locked Motion, scene light, FX and backdrops (see studio2d/runtime.ts).
   const studio2d = createStudio2DRuntime();
+  const appearance = createAppearanceRuntime();
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
   const particles: Particle[] = [];
@@ -564,6 +567,7 @@ export function startParticleEngine(
     alpha: number,
     time: number,
     flags: DrawFlags,
+    index = 0,
   ) => {
     const locked = flags.lock;
     const progress = locked || settings.motion === "Off" ? 0.5 : particle.age / particle.life;
@@ -597,8 +601,8 @@ export function startParticleEngine(
     const roundedSize = Math.max(0.5, Math.round(size * 2) / 2);
 
     const key = `${spriteColor}:${roundedSize}:${settings.volumeLook ? "volume" : "flat"}`;
-    let sprite = spriteCache.get(key);
-    if (!sprite) {
+    let sprite = (flags.appearance ? undefined : spriteCache.get(key)) as HTMLCanvasElement;
+    if (!sprite && !flags.appearance) {
       if (spriteCache.size >= maximumCachedSprites) {
         const oldestSprite = spriteCache.keys().next().value;
         if (oldestSprite !== undefined) spriteCache.delete(oldestSprite);
@@ -636,7 +640,12 @@ export function startParticleEngine(
     // Scene light: particles are only visible where light falls on them.
     const lightFactor = flags.light ? studio2d.lightFactor(particle) : 1;
     const base = Math.max(0, fade * twinkle * settings.opacity * alpha * lightFactor * energyBoost);
-    if (flags.bokeh > 0 && particle.seed < flags.bokeh) {
+    if (flags.appearance) {
+      appearance.draw(
+        context, index, particle.x, particle.y, particle.vx, particle.vy, Math.min(1, base), spriteColor,
+        settings.size * pulse * energyBoost, flags.bokeh > 0 && particle.seed < flags.bokeh,
+      );
+    } else if (flags.bokeh > 0 && particle.seed < flags.bokeh) {
       // Out-of-focus mote: the same sprite, larger and fainter.
       const bokehSize = 2.6;
       context.globalAlpha = Math.min(1, base * 0.4);
@@ -851,6 +860,13 @@ export function startParticleEngine(
 
     const settingsChanged = studio2d.begin(studio, width, height, delta, settings.playing, settings.palette);
     studio2d.setPointer(pointer.x, pointer.y, pointer.active);
+    const appearanceConfig = settings.studio?.appearance;
+    const appearanceOn = appearanceConfig?.enabled === true;
+    const appearanceScale = context.getTransform().a || 1;
+    appearance.begin(
+      appearanceOn ? appearanceConfig : null, context.canvas.width / appearanceScale, context.canvas.height / appearanceScale,
+      appearanceScale, time, studio2d.formation(), pointer.x, pointer.y, pointer.active, particles.length,
+    );
     const lockOn = studio2d.lockEnabled();
     if (lockOn !== lockWasOn) {
       // Switching on: particles spring back to their homes. Switching off: free motion resumes from where they are.
@@ -1194,6 +1210,7 @@ export function startParticleEngine(
         (settings.emitter !== "Designer" || designerPoints.length > 0)) {
       const flags: DrawFlags = {
         lock: lockOn,
+        appearance: appearanceOn,
         gradient: studio2d.gradientActive(),
         light: studio2d.lightActive(),
         bokeh: studio2d.bokeh(),
@@ -1208,7 +1225,10 @@ export function startParticleEngine(
         spriteStyle = style;
         spriteCache.clear();
       }
-      for (const particle of particles) drawParticle(particle, settings, showTrails ? 0.85 : 1, time, flags);
+      for (let particleIndex = 0; particleIndex < particles.length; particleIndex += 1) {
+        drawParticle(particles[particleIndex], settings, showTrails ? 0.85 : 1, time, flags, particleIndex);
+      }
+      if (appearanceOn) appearance.end(context);
     }
     context.globalCompositeOperation = "source-over";
     context.globalAlpha = 1;

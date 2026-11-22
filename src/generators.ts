@@ -45,6 +45,7 @@ export const generatorLibrary = [
       "Volumetric Cloud", "Particle Sphere", "Particle Torus", "DNA Helix", "Particle Galaxy",
       "Particle Cube", "Klein Bottle", "Mandelbulb", "Wave Surface", "Particle Fabric",
       "Wormhole", "Crystal Formation", "Atomic Structure", "Fluid Sculpture",
+      "Dust Shell", "Ring Shell",
     ],
   },
 ] as const;
@@ -444,6 +445,53 @@ export function getGeneratorPoint(
       const v = (seeded(item + 6) - 0.5) * 2.5;
       const z = Math.sin(u * 5.3) + Math.cos(v * 4.8) + Math.sin((u + v) * 3.7);
       return point(u + Math.sin(v * 3) * 0.12, v * 0.6, 0.5 + (z + 1.5) * 0.2);
+    }
+        case "Dust Shell": {
+      // Random points on the surface of a sphere seen from the front: a shell of dust with a bright limb.
+      const shellRadius = Math.min(radiusX, radiusY);
+      const shellZ = seeded(item * 5 + 1) * 2 - 1;
+      const shellAngle = seeded(item * 5 + 2) * Math.PI * 2;
+      const shellRing = Math.sqrt(Math.max(0, 1 - shellZ * shellZ));
+      const shellThickness = 0.94 + seeded(item * 5 + 3) * 0.07;
+      return {
+        x: centerX + Math.cos(shellAngle) * shellRing * shellThickness * shellRadius,
+        y: centerY + Math.sin(shellAngle) * shellRing * shellThickness * shellRadius,
+        depth: Math.max(0.35, Math.min(1.25, 0.62 + (shellZ + 1) * 0.22)),
+      };
+    }
+    case "Ring Shell": {
+      // Rows of points on the front of a sphere (latitude lines). Points are spaced evenly in angle,
+      // so the rim is denser and brighter, like a sphere drawn with lines of dots.
+      const ringRadius = Math.min(radiusX, radiusY);
+      const rows = Math.max(18, Math.round(Math.sqrt(total) * 0.62));
+      let weightSum = 0;
+      for (let row = 0; row < rows; row += 1) {
+        const rowY = (row + 0.5) / rows * 2 - 1;
+        weightSum += Math.sqrt(Math.max(0.03, 1 - rowY * rowY));
+      }
+      let used = 0;
+      let rowIndex = rows - 1;
+      let within = 0;
+      let rowCount = 1;
+      for (let row = 0; row < rows; row += 1) {
+        const rowY = (row + 0.5) / rows * 2 - 1;
+        const rowPoints = total * Math.sqrt(Math.max(0.03, 1 - rowY * rowY)) / weightSum;
+        if (item < used + rowPoints || row === rows - 1) {
+          rowIndex = row;
+          within = Math.max(0, item - used);
+          rowCount = Math.max(1, rowPoints);
+          break;
+        }
+        used += rowPoints;
+      }
+      const latitude = (rowIndex + 0.5) / rows * 2 - 1;
+      const latitudeRing = Math.sqrt(Math.max(0, 1 - latitude * latitude));
+      const theta = ((within + 0.5) / rowCount - 0.5) * Math.PI;
+      return {
+        x: centerX + Math.sin(theta) * latitudeRing * ringRadius,
+        y: centerY + latitude * ringRadius,
+        depth: Math.max(0.35, Math.min(1.25, 0.62 + Math.cos(theta) * latitudeRing * 0.45)),
+      };
     }
     default:
       return point((seeded(item * 2) - 0.5) * 2, (seeded(item * 2 + 1) - 0.5) * 2);

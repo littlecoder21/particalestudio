@@ -2,6 +2,7 @@ import { generateCodeExport, type CodeExportFiles } from "../codeExport";
 import type { ParticleSettings } from "../particleEngine";
 import type { SvgSamplePoint } from "../svgSource";
 import { createStudio2DRuntime } from "./runtime";
+import { addAppearanceToExport } from "./appearanceExport";
 import type { Studio2DSettings } from "./types";
 
 /** True when any Studio 2D feature is switched on (otherwise the original export is returned untouched). */
@@ -9,7 +10,8 @@ export function usesStudio2D(studio: Studio2DSettings | undefined): studio is St
   if (!studio) return false;
   const { shapeLock, light, fx, backdrop } = studio;
   return shapeLock.enabled || light.enabled || fx.rings.enabled || fx.dust.enabled || fx.glints > 0 || fx.bloom > 0 ||
-    fx.shockwave || fx.colorMode !== "Palette" || backdrop.kind !== "None" || backdrop.vignette > 0 || backdrop.grain > 0;
+    fx.shockwave || fx.colorMode !== "Palette" || backdrop.kind !== "None" || backdrop.vignette > 0 || backdrop.grain > 0 ||
+    studio.appearance?.enabled === true;
 }
 
 /** Extra runtime code added to the exported JavaScript (shape-lock bookkeeping and forces). */
@@ -163,6 +165,7 @@ export function generateStudioExport(
     js = swap(js, "canvas.addEventListener(\"pointerleave\", () => { pointer.active = false; });",
       "canvas.addEventListener(\"pointerleave\", () => { pointer.active = false; });\ncanvas.addEventListener(\"pointerup\", event => { if (event.pointerType !== \"mouse\") pointer.active = false; });");
 
+    js = addAppearanceToExport(js, studio.appearance?.enabled === true);
     const standaloneHtml = base.standaloneHtml.replace(base.javascript, () => js);
     return { ...base, javascript: js, standaloneHtml };
   } catch (error) {

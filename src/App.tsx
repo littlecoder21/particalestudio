@@ -31,6 +31,8 @@ import { SvgDetailControls, darkNoticeSeen, isDarkHex } from "./svgEngine/SvgDet
 import { generateStudioExport } from "./studio2d/exportStudio";
 import { useDockSheet } from "./studio2d/dock";
 import { BackdropControls, BeamHandles, FxPanel, LibraryPanel, LightPanel, ShapeLockPanel } from "./studio2d/panels";
+import { AppearancePanel } from "./studio2d/appearancePanel";
+import { appearanceLooks } from "./studio2d/appearancePresets";
 import { studio2dPresets, type StudioPreset } from "./studio2d/presets";
 import { findLibraryShape } from "./studio2d/shapes";
 import {
@@ -43,7 +45,7 @@ import { MOTION_OPTIONS, TOUCH_BEHAVIORS } from "./studio2d/catalogs";
 import "./studio2d/studio2d.css";
 
 type SectionId =
-  | "presets" | "create" | "library" | "generator" | "motion" | "lock" | "effects" | "light" | "fx"
+  | "presets" | "create" | "library" | "generator" | "motion" | "lock" | "effects" | "light" | "fx" | "appearance"
   | "physics" | "look" | "background" | "touch" | "export";
 
 const initialSettings: ParticleSettings = {
@@ -148,7 +150,7 @@ const presets: Array<{ name: string; tag: string; color: string; accent: string;
     settings: { count: 220, emitter: "Line", motion: "Flow", spread: 86, speed: 0.8, size: 1.6, glow: 5, gravity: 0.035 },
   },
 ];
-const allPresets: PresetEntry[] = [...presets, ...additionalPresets, ...studio2dPresets as StudioPreset[]];
+const allPresets: PresetEntry[] = [...presets, ...additionalPresets, ...studio2dPresets as StudioPreset[], ...appearanceLooks as StudioPreset[]];
 
 function isValidCustomShapePath(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 2000 || !value.trim()) return false;
@@ -337,6 +339,7 @@ const sections: Array<{ id: SectionId; label: string; icon: string; hint: string
   { id: "effects", label: "Effects", icon: "✧", hint: "Add visual effects" },
   { id: "light", label: "Light", icon: "☀", hint: "Light on particles" },
   { id: "fx", label: "FX", icon: "❂", hint: "Color, rings & glow" },
+  { id: "appearance", label: "Appear", icon: "✹", hint: "Particle quality & light" },
   { id: "physics", label: "Physics", icon: "◌", hint: "Forces & bounce" },
   { id: "look", label: "Look", icon: "◉", hint: "Color & style" },
   { id: "background", label: "Scene", icon: "▧", hint: "Light & backdrop" },
@@ -1022,18 +1025,6 @@ function App() {
                 <span className="svg-source-mark">⌁</span>
                 <span><b>Import and morph SVG shapes</b><small>Load multiple SVG files, choose paths, and precisely animate particles between shapes.</small></span>
               </div>
-              <input
-                ref={svgInputRef}
-                className="visually-hidden"
-                type="file"
-                accept=".svg,image/svg+xml"
-                multiple
-                aria-label="Choose SVG files"
-                onChange={(event) => {
-                  void importSvgFiles(event.currentTarget.files);
-                  event.currentTarget.value = "";
-                }}
-              />
               {svgSource ? (
                 <>
                   <label className="svg-select-control">
@@ -1339,6 +1330,15 @@ function App() {
         return <LightPanel studio={studio} onPatch={updateStudio} selectedBeam={selectedBeam} onSelectBeam={setSelectedBeam} />;
       case "fx":
         return <FxPanel studio={studio} onPatch={updateStudio} trails={settings.trails || settings.effects.includes("Long Exposure")} />;
+      case "appearance":
+        return (
+          <AppearancePanel
+            studio={studio}
+            onPatch={updateStudio}
+            looks={appearanceLooks.map((look) => ({ name: look.name, tag: look.tag, color: look.color, accent: look.accent }))}
+            onLook={applyPreset}
+          />
+        );
       case "physics":
         return (
           <div className="section-content">
@@ -1564,6 +1564,18 @@ function App() {
 
   return (
     <main className="studio">
+      <input
+        ref={svgInputRef}
+        className="visually-hidden"
+        type="file"
+        accept=".svg,image/svg+xml"
+        multiple
+        aria-label="Choose SVG files"
+        onChange={(event) => {
+          void importSvgFiles(event.currentTarget.files);
+          event.currentTarget.value = "";
+        }}
+      />
       <header className="topbar">
         <a className="brand" href="#" aria-label="Particle Studio home">
           <span className="brand-mark"><i /><i /><i /><i /></span>

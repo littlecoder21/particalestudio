@@ -5,6 +5,10 @@
  */
 
 import { LOCK_STYLE_NAMES, type LockStyle } from "./catalogs";
+import {
+  defaultAppearance, normalizeAppearance, patchAppearance,
+  type AppearancePatch, type AppearanceSettings,
+} from "./appearanceTypes";
 export const LOCK_STYLES = LOCK_STYLE_NAMES;
 export type { LockStyle } from "./catalogs";
 
@@ -131,6 +135,8 @@ export interface Studio2DSettings {
   light: LightSettings;
   fx: FxSettings;
   backdrop: BackdropSettings;
+  /** Particle Appearance Engine (optional: older projects have none, which means off). */
+  appearance?: AppearanceSettings;
 }
 
 export type Studio2DPatch = {
@@ -138,6 +144,7 @@ export type Studio2DPatch = {
   light?: Partial<Omit<LightSettings, "beams">> & { beams?: LightBeam[] };
   fx?: Partial<Omit<FxSettings, "rings" | "dust">> & { rings?: Partial<RingSettings>; dust?: Partial<FxSettings["dust"]> };
   backdrop?: Partial<BackdropSettings>;
+  appearance?: AppearancePatch;
 };
 
 export const DEFAULT_BEAMS: LightBeam[] = [
@@ -207,6 +214,7 @@ export function defaultStudio2D(): Studio2DSettings {
       grain: 0,
       parallax: 0.5,
     },
+    appearance: defaultAppearance(),
   };
 }
 
@@ -327,6 +335,7 @@ export function normalizeStudio2D(value: unknown, base: Studio2DSettings = DEFAU
       grain: num(bd.grain, 0, 1, b.backdrop.grain),
       parallax: num(bd.parallax, 0, 1, b.backdrop.parallax),
     },
+    appearance: normalizeAppearance(v.appearance, b.appearance),
   };
 }
 
@@ -343,6 +352,7 @@ export function patchStudio2D(current: Studio2DSettings, patch: Studio2DPatch): 
         dust: { ...current.fx.dust, ...patch.fx?.dust },
       },
       backdrop: { ...current.backdrop, ...patch.backdrop },
+      appearance: patchAppearance(current.appearance, patch.appearance),
     },
     current,
   );
