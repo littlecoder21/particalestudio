@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
 import "./appearance.css";
 import {
   COLOR_RESPONSES, CORE_PROFILES, DISTRIBUTIONS, GLOW_FALLOFFS, PARTICLE_STYLES, QUALITY_LEVELS, TRAIL_BLENDS,
   defaultAppearance, normalizeAppearance, type AppearancePatch, type AppearanceSettings,
 } from "./appearanceTypes";
 import { appearancePresets } from "./appearancePresets";
+import { ColorField, Group, Select, Slider, Toggle } from "./appearanceControls";
+import { StructurePanel } from "./structurePanel";
 import type { Studio2DPatch, Studio2DSettings } from "./types";
 
 interface LookTile {
@@ -22,80 +23,6 @@ interface AppearancePanelProps {
   onLook?: (name: string) => void;
 }
 
-/* ---------------------------------------------------------------------------- small controls */
-
-function Slider({ label, value, min, max, step = 0.01, onChange, hint, suffix = "", digits = 2 }: {
-  label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void;
-  hint?: string; suffix?: string; digits?: number;
-}) {
-  return (
-    <label className="ap-row">
-      <span className="ap-row-head">
-        <span>{label}</span>
-        <output>{value.toFixed(digits)}{suffix}</output>
-      </span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
-      {hint ? <small>{hint}</small> : null}
-    </label>
-  );
-}
-
-function Select<T extends string>({ label, value, options, onChange, hint }: {
-  label: string; value: T; options: readonly T[]; onChange: (value: T) => void; hint?: string;
-}) {
-  return (
-    <label className="ap-row">
-      <span className="ap-row-head"><span>{label}</span></span>
-      <select value={value} onChange={(event) => onChange(event.target.value as T)}>
-        {options.map((option) => <option key={option} value={option}>{option}</option>)}
-      </select>
-      {hint ? <small>{hint}</small> : null}
-    </label>
-  );
-}
-
-function Toggle({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (value: boolean) => void; hint?: string }) {
-  return (
-    <label className="ap-row ap-toggle">
-      <span className="ap-row-head">
-        <span>{label}</span>
-        <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
-      </span>
-      {hint ? <small>{hint}</small> : null}
-    </label>
-  );
-}
-
-function ColorField({ label, value, onChange, autoLabel }: {
-  label: string; value: string; onChange: (value: string) => void; autoLabel?: string;
-}) {
-  return (
-    <div className="ap-row">
-      <span className="ap-row-head">
-        <span>{label}</span>
-        <span className="ap-color">
-          <input type="color" value={value || "#ffffff"} onChange={(event) => onChange(event.target.value)} aria-label={label} />
-          {autoLabel ? (
-            <button type="button" className={`ap-mini ${value === "" ? "on" : ""}`} onClick={() => onChange("")}>{autoLabel}</button>
-          ) : null}
-        </span>
-      </span>
-    </div>
-  );
-}
-
-function Group({ title, note, open = false, children }: { title: string; note?: string; open?: boolean; children: ReactNode }) {
-  return (
-    <details className="ap-group" open={open}>
-      <summary>
-        <span>{title}</span>
-        {note ? <em>{note}</em> : null}
-      </summary>
-      <div className="ap-group-body">{children}</div>
-    </details>
-  );
-}
-
 /* ---------------------------------------------------------------------------------- the panel */
 
 export function AppearancePanel({ studio, onPatch, looks = [], onLook }: AppearancePanelProps) {
@@ -110,7 +37,7 @@ export function AppearancePanel({ studio, onPatch, looks = [], onLook }: Appeara
       <div className="control-heading">
         <div>
           <h2>Particle appearance</h2>
-          <p>How each particle is drawn: sharp cores, selective glow, depth and light. It never changes where particles go.</p>
+          <p>How each particle is drawn: cores, glow, strands, petals, edge light, patterns and colour. It reads the shape on screen but never changes where particles go.</p>
         </div>
         <span>15</span>
       </div>
@@ -123,14 +50,14 @@ export function AppearancePanel({ studio, onPatch, looks = [], onLook }: Appeara
           hint={a.enabled ? "Particles are drawn by the appearance engine." : "Off: particles look exactly as before."}
         />
         <Select label="Quality" value={a.quality} options={QUALITY_LEVELS} onChange={(quality) => set({ quality })}
-          hint="High keeps every detail. Performance trims glow and streaks for weaker devices." />
+          hint="High keeps every detail. Performance trims glow, strands and streaks for weaker devices." />
         <Toggle label="Adaptive performance" checked={a.adaptive} onChange={(adaptive) => set({ adaptive })}
           hint="Gently eases glow back if the frame rate drops. The formation never changes." />
       </div>
 
       {looks.length > 0 && onLook ? (
         <Group title="Image looks" note="whole scenes" open>
-          <p className="ap-note">Ready-made scenes modelled on particle references (dust figure, silk, spheres, star field). They replace the current scene.</p>
+          <p className="ap-note">Ready-made scenes modelled on particle references (dust figure, silk, spheres, star field, butterflies). They replace the current scene. To get the same style on another shape, use the matching recipe under Shape recipes.</p>
           <div className="ap-tiles">
             {looks.map((look) => (
               <button key={look.name} type="button" className="ap-tile" onClick={() => onLook(look.name)} title={look.tag}>
@@ -142,7 +69,9 @@ export function AppearancePanel({ studio, onPatch, looks = [], onLook }: Appeara
         </Group>
       ) : null}
 
-      <Group title="Appearance presets" note="appearance only" open>
+      <StructurePanel a={a} set={set} />
+
+      <Group title="Appearance presets" note="appearance only">
         <p className="ap-note">These only change how particles are drawn. Shape, count, motion and physics stay as they are.</p>
         <div className="ap-tiles">
           {appearancePresets.map((preset) => (
@@ -229,7 +158,7 @@ export function AppearancePanel({ studio, onPatch, looks = [], onLook }: Appeara
 
       <Group title="Formation light" note="rim · sheen">
         <Slider label="Rim light" value={a.light.rim} min={0} max={1} onChange={(rim) => set({ light: { rim } })}
-          hint="Brighter particles towards the edge of the formation (sphere rims, silhouettes)." />
+          hint="Brighter particles towards the edge of the formation. Follows the real silhouette when Shape structure is on." />
         <Slider label="Hollow centre" value={a.light.hollow} min={0} max={1} onChange={(hollow) => set({ light: { hollow } })}
           hint="Dims the inside so the rim stands out." />
         <Slider label="Sheen" value={a.light.sheen} min={0} max={1} onChange={(sheen) => set({ light: { sheen } })}

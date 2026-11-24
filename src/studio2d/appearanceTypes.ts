@@ -5,6 +5,10 @@
  * saved before this upgrade load with the engine switched off and look exactly like before.
  * Appearance only changes how particles are *drawn*; it never touches positions, shapes, physics
  * or pointer behaviour.
+ *
+ * Structure upgrade: the `form` and `structure` groups are new and are OFF by default. They let the
+ * engine read the silhouette of whatever formation is on screen (library shape, imported SVG,
+ * designer shape, generator, circle...) and light / colour / texture it, so one look works on any shape.
  */
 
 export const PARTICLE_STYLES = [
@@ -31,6 +35,32 @@ export type ColorResponse = (typeof COLOR_RESPONSES)[number];
 
 export const TRAIL_BLENDS = ["Add", "Normal"] as const;
 export type TrailBlend = (typeof TRAIL_BLENDS)[number];
+
+/* ------------------------------------------------------------------------- structure upgrade */
+
+export const PARTICLE_FORMS = ["Dot", "Strand", "Streak", "Petal", "Ring", "Cross", "Star", "Diamond"] as const;
+export type ParticleForm = (typeof PARTICLE_FORMS)[number];
+
+export const FORM_ALIGNS = ["Flow", "Edge", "Velocity", "Random"] as const;
+export type FormAlign = (typeof FORM_ALIGNS)[number];
+
+export const INTERIOR_PATTERNS = ["None", "Contours", "Radial Fans", "Lattice", "Hex Mesh", "Veins"] as const;
+export type InteriorPattern = (typeof INTERIOR_PATTERNS)[number];
+
+export const RAMP_MODES = ["Off", "Edge to Core", "Axis", "Radial", "Angle", "Noise"] as const;
+export type RampMode = (typeof RAMP_MODES)[number];
+
+export const EMISSION_KINDS = ["Wisp", "Dust", "Petal", "Spark"] as const;
+export type EmissionKind = (typeof EMISSION_KINDS)[number];
+
+export const FILL_STYLES = ["Jitter", "Square", "Hex", "Polar"] as const;
+export type FillStyle = (typeof FILL_STYLES)[number];
+
+export const WAVE_MODES = ["Off", "Sweep", "Radial", "Contour", "Noise"] as const;
+export type WaveMode = (typeof WAVE_MODES)[number];
+
+export const REVEAL_MODES = ["Off", "Sweep", "Radial", "Edge In", "Dissolve"] as const;
+export type RevealMode = (typeof REVEAL_MODES)[number];
 
 export interface AppearanceCore {
   /** "Auto" follows the particle style. */
@@ -146,6 +176,169 @@ export interface AppearanceColor {
   velocity: number;
 }
 
+/** How the core particles are drawn: round dots (classic), flow-aligned strands, petals, rings... */
+export interface AppearanceForm {
+  kind: ParticleForm;
+  /** 0-1: share of the core particles that use this form (the rest stay dots). */
+  share: number;
+  /** 0.2-3: length multiplier for strands and streaks. */
+  length: number;
+  /** 0.3-3 px: line width of strands and streaks. */
+  width: number;
+  /** 0-1: 0 = straight, 1 = strands follow every bend of the flow field. */
+  curl: number;
+  /** 0-1: how strongly strands fade towards both ends. */
+  taper: number;
+  /** 0.15-1: petal width / height. */
+  aspect: number;
+  /** 0-2: petal flip and form rotation speed. */
+  spin: number;
+  align: FormAlign;
+  /** 0-1: faint soft underlay behind strands. */
+  glow: number;
+  /** 0.3-3: size multiplier for petals and shaped particles. */
+  size: number;
+}
+
+export interface StructureEdge {
+  /** 0-1: brighter particles along the silhouette edge. */
+  glow: number;
+  /** 0.03-0.8: width of the edge band as a share of the formation's half thickness. */
+  width: number;
+  /** "" = keep the particle colour. */
+  color: string;
+  /** 0-1: how strongly the edge colour replaces the particle colour. */
+  colorAmount: number;
+  /** 0-1: bright, lacy irregularities along the edge. */
+  serration: number;
+  /** 0-1: size of those irregularities (0 = fine, 1 = coarse). */
+  serrationScale: number;
+  /** 0-1: edge particles grow a little. */
+  size: number;
+}
+
+export interface StructureInterior {
+  /** 0-1: dims the inside so the edge stands out (works for any silhouette). */
+  dim: number;
+  pattern: InteriorPattern;
+  /** 0-1: spacing of the pattern. */
+  scale: number;
+  /** 0-1 */
+  strength: number;
+  /** 0-360: rotation of lattice patterns. */
+  angle: number;
+  /** 0-1: how much noise bends the pattern. */
+  warp: number;
+}
+
+export interface StructureFlow {
+  /** Field ingredients (0-1 each). They are blended, never overriding each other. */
+  contour: number;
+  outward: number;
+  curl: number;
+  swirl: number;
+  radial: number;
+  directional: number;
+  /** 0-360: direction of the directional ingredient. */
+  angle: number;
+  /** 0-1: size of the noise features. */
+  scale: number;
+  /** 0-1: how fast the field evolves. */
+  speed: number;
+  /** 0-1: fine detail added to the noise. */
+  turbulence: number;
+  /** 0-1: 0 = the same flow everywhere, 1 = contour flow only near the edge, noise inside. */
+  localize: number;
+}
+
+export interface StructureRamp {
+  mode: RampMode;
+  /** 2-6 colours, mapped from 0 to 1. */
+  stops: string[];
+  /** 0-1: how strongly the ramp replaces the particle colour. */
+  blend: number;
+  /** -1 to 1 */
+  shift: number;
+  /** 0.25-3: values above 1 repeat the ramp. */
+  scale: number;
+  /** 0-1: scrolls the ramp over time. */
+  speed: number;
+  /** 0-1: random colour jitter per particle. */
+  variation: number;
+  /** 0-360: direction of the Axis mode. */
+  angle: number;
+  /** 0.2-1.5: how deep the Edge to Core ramp reaches into the formation. */
+  span: number;
+}
+
+export interface StructureEmission {
+  /** 0-1: share of edge particles that release companions. */
+  amount: number;
+  kind: EmissionKind;
+  /** 0.05-1.5: how far companions travel, as a share of the formation's half thickness. */
+  reach: number;
+  /** 0-1 */
+  speed: number;
+  /** 0-1: sideways curl while drifting. */
+  curl: number;
+  /** 0.3-3 */
+  size: number;
+  /** 0-1 */
+  opacity: number;
+  /** 1-3 companions per emitting particle. */
+  count: number;
+}
+
+export interface StructureFill {
+  /** 0-2: extra interior points as a multiple of the particle count (0 = none). */
+  amount: number;
+  style: FillStyle;
+  /** 0.3-3 */
+  size: number;
+  /** 0-2 */
+  brightness: number;
+  /** 0-1 */
+  twinkle: number;
+  /** 0-1: fades the fill out towards the edge. */
+  edgeFade: number;
+  /** 0-360: rotation of the fill lattice. */
+  angle: number;
+}
+
+export interface StructureAnim {
+  waveMode: WaveMode;
+  waveStrength: number;
+  waveSpeed: number;
+  waveWidth: number;
+  /** 1-6 */
+  waveCycles: number;
+  revealMode: RevealMode;
+  /** 0.5-20 s */
+  revealTime: number;
+  /** 0-20 s */
+  revealHold: number;
+  /** 0.02-0.8 */
+  revealSoft: number;
+  /** 0-360: direction of the Sweep modes. */
+  angle: number;
+}
+
+export interface AppearanceStructure {
+  /** Master switch for everything that reads the silhouette. */
+  enabled: boolean;
+  /** 0-1: resolution of the silhouette analysis. */
+  detail: number;
+  /** true: the rim and hollow-centre sliders (Formation light) follow the real silhouette instead of a circle. */
+  shapeAware: boolean;
+  edge: StructureEdge;
+  interior: StructureInterior;
+  flow: StructureFlow;
+  ramp: StructureRamp;
+  emission: StructureEmission;
+  fill: StructureFill;
+  anim: StructureAnim;
+}
+
 export interface AppearanceSettings {
   /** Master switch. When false particles are drawn exactly as before. */
   enabled: boolean;
@@ -164,18 +357,13 @@ export interface AppearanceSettings {
   accents: AppearanceAccents;
   light: AppearanceLight;
   color: AppearanceColor;
+  form: AppearanceForm;
+  structure: AppearanceStructure;
 }
 
-export type AppearancePatch = Partial<Omit<AppearanceSettings, "core" | "mix" | "glow" | "depth" | "trails" | "accents" | "light" | "color">> & {
-  core?: Partial<AppearanceCore>;
-  mix?: Partial<AppearanceMix>;
-  glow?: Partial<AppearanceGlow>;
-  depth?: Partial<AppearanceDepth>;
-  trails?: Partial<AppearanceTrails>;
-  accents?: Partial<AppearanceAccents>;
-  light?: Partial<AppearanceLight>;
-  color?: Partial<AppearanceColor>;
-};
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends readonly unknown[] ? T[K] : T[K] extends object ? DeepPartial<T[K]> : T[K] };
+
+export type AppearancePatch = DeepPartial<AppearanceSettings>;
 
 export function defaultAppearance(): AppearanceSettings {
   return {
@@ -199,6 +387,29 @@ export function defaultAppearance(): AppearanceSettings {
     accents: { glints: 0.25, flicker: 0.2, pulse: 0.15, pointerGlints: 0.3 },
     light: { rim: 0, hollow: 0, sheen: 0, sheenAngle: 35, sheenSpeed: 0.5, sheenWidth: 0.22 },
     color: { mode: "Original", tint: "#bfe8ff", intensity: 1, hue: 0.15, depthTint: 0.2, velocity: 0.25 },
+    form: {
+      kind: "Dot", share: 1, length: 1, width: 0.9, curl: 0.6, taper: 0.6, aspect: 0.55, spin: 0.6,
+      align: "Flow", glow: 0.35, size: 1,
+    },
+    structure: {
+      enabled: false, detail: 0.5, shapeAware: true,
+      edge: { glow: 0, width: 0.2, color: "", colorAmount: 0.6, serration: 0, serrationScale: 0.5, size: 0.25 },
+      interior: { dim: 0, pattern: "None", scale: 0.5, strength: 0.5, angle: 20, warp: 0.3 },
+      flow: {
+        contour: 0.8, outward: 0.1, curl: 0.5, swirl: 0, radial: 0, directional: 0, angle: 0,
+        scale: 0.5, speed: 0.3, turbulence: 0.4, localize: 0.5,
+      },
+      ramp: {
+        mode: "Off", stops: ["#ffd36b", "#ff7a2f", "#d8244f"], blend: 0.85, shift: 0, scale: 1,
+        speed: 0, variation: 0.12, angle: 0, span: 0.8,
+      },
+      emission: { amount: 0, kind: "Wisp", reach: 0.45, speed: 0.5, curl: 0.5, size: 1, opacity: 0.8, count: 1 },
+      fill: { amount: 0, style: "Jitter", size: 1, brightness: 0.8, twinkle: 0.3, edgeFade: 0.5, angle: 20 },
+      anim: {
+        waveMode: "Off", waveStrength: 0.5, waveSpeed: 0.5, waveWidth: 0.2, waveCycles: 1,
+        revealMode: "Off", revealTime: 4, revealHold: 1.5, revealSoft: 0.2, angle: 0,
+      },
+    },
   };
 }
 
@@ -224,13 +435,22 @@ function pick<T extends string>(value: unknown, options: readonly T[], fallback:
 function obj(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
+function stops(value: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(value)) return fallback.slice();
+  const clean = value.filter((entry): entry is string => typeof entry === "string" && HEX.test(entry)).slice(0, 6);
+  return clean.length >= 2 ? clean : fallback.slice();
+}
 
 /** Merge unknown (saved / preset) data into a complete, range-checked appearance object. Missing values use `base`. */
 export function normalizeAppearance(value: unknown, base: AppearanceSettings = DEFAULT_APPEARANCE): AppearanceSettings {
   const v = obj(value);
   const co = obj(v.core), mx = obj(v.mix), gl = obj(v.glow), dp = obj(v.depth);
   const tr = obj(v.trails), ac = obj(v.accents), lt = obj(v.light), cl = obj(v.color);
+  const fm = obj(v.form), st = obj(v.structure);
+  const eg = obj(st.edge), it = obj(st.interior), fw = obj(st.flow), rp = obj(st.ramp);
+  const em = obj(st.emission), fl = obj(st.fill), an = obj(st.anim);
   const b = base;
+  const bs = b.structure;
   return {
     enabled: bool(v.enabled, b.enabled),
     style: pick(v.style, PARTICLE_STYLES, b.style),
@@ -312,26 +532,116 @@ export function normalizeAppearance(value: unknown, base: AppearanceSettings = D
       depthTint: num(cl.depthTint, 0, 1, b.color.depthTint),
       velocity: num(cl.velocity, 0, 1, b.color.velocity),
     },
+    form: {
+      kind: pick(fm.kind, PARTICLE_FORMS, b.form.kind),
+      share: num(fm.share, 0, 1, b.form.share),
+      length: num(fm.length, 0.2, 3, b.form.length),
+      width: num(fm.width, 0.3, 3, b.form.width),
+      curl: num(fm.curl, 0, 1, b.form.curl),
+      taper: num(fm.taper, 0, 1, b.form.taper),
+      aspect: num(fm.aspect, 0.15, 1, b.form.aspect),
+      spin: num(fm.spin, 0, 2, b.form.spin),
+      align: pick(fm.align, FORM_ALIGNS, b.form.align),
+      glow: num(fm.glow, 0, 1, b.form.glow),
+      size: num(fm.size, 0.3, 3, b.form.size),
+    },
+    structure: {
+      enabled: bool(st.enabled, bs.enabled),
+      detail: num(st.detail, 0, 1, bs.detail),
+      shapeAware: bool(st.shapeAware, bs.shapeAware),
+      edge: {
+        glow: num(eg.glow, 0, 1, bs.edge.glow),
+        width: num(eg.width, 0.03, 0.8, bs.edge.width),
+        color: hexOrEmpty(eg.color, bs.edge.color),
+        colorAmount: num(eg.colorAmount, 0, 1, bs.edge.colorAmount),
+        serration: num(eg.serration, 0, 1, bs.edge.serration),
+        serrationScale: num(eg.serrationScale, 0, 1, bs.edge.serrationScale),
+        size: num(eg.size, 0, 1, bs.edge.size),
+      },
+      interior: {
+        dim: num(it.dim, 0, 1, bs.interior.dim),
+        pattern: pick(it.pattern, INTERIOR_PATTERNS, bs.interior.pattern),
+        scale: num(it.scale, 0, 1, bs.interior.scale),
+        strength: num(it.strength, 0, 1, bs.interior.strength),
+        angle: num(it.angle, 0, 360, bs.interior.angle),
+        warp: num(it.warp, 0, 1, bs.interior.warp),
+      },
+      flow: {
+        contour: num(fw.contour, 0, 1, bs.flow.contour),
+        outward: num(fw.outward, 0, 1, bs.flow.outward),
+        curl: num(fw.curl, 0, 1, bs.flow.curl),
+        swirl: num(fw.swirl, 0, 1, bs.flow.swirl),
+        radial: num(fw.radial, 0, 1, bs.flow.radial),
+        directional: num(fw.directional, 0, 1, bs.flow.directional),
+        angle: num(fw.angle, 0, 360, bs.flow.angle),
+        scale: num(fw.scale, 0, 1, bs.flow.scale),
+        speed: num(fw.speed, 0, 1, bs.flow.speed),
+        turbulence: num(fw.turbulence, 0, 1, bs.flow.turbulence),
+        localize: num(fw.localize, 0, 1, bs.flow.localize),
+      },
+      ramp: {
+        mode: pick(rp.mode, RAMP_MODES, bs.ramp.mode),
+        stops: stops(rp.stops, bs.ramp.stops),
+        blend: num(rp.blend, 0, 1, bs.ramp.blend),
+        shift: num(rp.shift, -1, 1, bs.ramp.shift),
+        scale: num(rp.scale, 0.25, 3, bs.ramp.scale),
+        speed: num(rp.speed, 0, 1, bs.ramp.speed),
+        variation: num(rp.variation, 0, 1, bs.ramp.variation),
+        angle: num(rp.angle, 0, 360, bs.ramp.angle),
+        span: num(rp.span, 0.2, 1.5, bs.ramp.span),
+      },
+      emission: {
+        amount: num(em.amount, 0, 1, bs.emission.amount),
+        kind: pick(em.kind, EMISSION_KINDS, bs.emission.kind),
+        reach: num(em.reach, 0.05, 1.5, bs.emission.reach),
+        speed: num(em.speed, 0, 1, bs.emission.speed),
+        curl: num(em.curl, 0, 1, bs.emission.curl),
+        size: num(em.size, 0.3, 3, bs.emission.size),
+        opacity: num(em.opacity, 0, 1, bs.emission.opacity),
+        count: Math.round(num(em.count, 1, 3, bs.emission.count)),
+      },
+      fill: {
+        amount: num(fl.amount, 0, 2, bs.fill.amount),
+        style: pick(fl.style, FILL_STYLES, bs.fill.style),
+        size: num(fl.size, 0.3, 3, bs.fill.size),
+        brightness: num(fl.brightness, 0, 2, bs.fill.brightness),
+        twinkle: num(fl.twinkle, 0, 1, bs.fill.twinkle),
+        edgeFade: num(fl.edgeFade, 0, 1, bs.fill.edgeFade),
+        angle: num(fl.angle, 0, 360, bs.fill.angle),
+      },
+      anim: {
+        waveMode: pick(an.waveMode, WAVE_MODES, bs.anim.waveMode),
+        waveStrength: num(an.waveStrength, 0, 1, bs.anim.waveStrength),
+        waveSpeed: num(an.waveSpeed, 0, 2, bs.anim.waveSpeed),
+        waveWidth: num(an.waveWidth, 0.04, 0.5, bs.anim.waveWidth),
+        waveCycles: num(an.waveCycles, 1, 6, bs.anim.waveCycles),
+        revealMode: pick(an.revealMode, REVEAL_MODES, bs.anim.revealMode),
+        revealTime: num(an.revealTime, 0.5, 20, bs.anim.revealTime),
+        revealHold: num(an.revealHold, 0, 20, bs.anim.revealHold),
+        revealSoft: num(an.revealSoft, 0.02, 0.8, bs.anim.revealSoft),
+        angle: num(an.angle, 0, 360, bs.anim.angle),
+      },
+    },
   };
+}
+
+/** Deep merge for plain objects. Arrays (colour stops) are replaced, never merged item by item. */
+function mergeDeep(base: unknown, patch: unknown): unknown {
+  if (Array.isArray(patch)) return patch.slice();
+  if (patch && typeof patch === "object" && base && typeof base === "object" && !Array.isArray(base)) {
+    const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+    for (const key of Object.keys(patch as Record<string, unknown>)) {
+      const next = (patch as Record<string, unknown>)[key];
+      if (next !== undefined) out[key] = mergeDeep(out[key], next);
+    }
+    return out;
+  }
+  return patch;
 }
 
 /** Apply a partial patch (a preset or one control change) on top of the current settings. */
 export function patchAppearance(current: AppearanceSettings | undefined, patch: AppearancePatch | undefined): AppearanceSettings | undefined {
   if (!patch) return current;
   const c = current ?? DEFAULT_APPEARANCE;
-  return normalizeAppearance(
-    {
-      ...c,
-      ...patch,
-      core: { ...c.core, ...patch.core },
-      mix: { ...c.mix, ...patch.mix },
-      glow: { ...c.glow, ...patch.glow },
-      depth: { ...c.depth, ...patch.depth },
-      trails: { ...c.trails, ...patch.trails },
-      accents: { ...c.accents, ...patch.accents },
-      light: { ...c.light, ...patch.light },
-      color: { ...c.color, ...patch.color },
-    },
-    c,
-  );
+  return normalizeAppearance(mergeDeep(c, patch), c);
 }

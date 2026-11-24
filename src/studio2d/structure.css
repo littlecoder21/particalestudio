@@ -1,0 +1,29 @@
+/* Structure sections of the Appearance panel (recipes, ramp editor). Reuses the .ap-* classes from appearance.css. */
+.st-ramp { display: grid; gap: 8px; }
+.st-ramp-bar {
+  height: 14px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.st-stops { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.st-stop { display: inline-flex; align-items: center; gap: 2px; }
+.st-stop input[type="color"] {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.st-stop .ap-mini { min-width: 20px; padding: 2px 6px; }
+.st-stops .ap-mini:disabled { opacity: 0.35; cursor: default; }
+.st-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-quick .ap-mini {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background-size: 100% 100%;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+.st-quick .ap-mini span { mix-blend-mode: normal; }
