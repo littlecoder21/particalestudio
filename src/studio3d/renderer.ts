@@ -3,6 +3,8 @@ import type { LightBeam, Look, PaletteStop, ParticleShape } from "./types";
 import type { OrbitCamera } from "./camera";
 import { paletteBytes, parseColor } from "./palette";
 import { createLightBeamFrame, updateLightBeamFrame } from "./lightBeams";
+import { APPEARANCE_FRAG, APPEARANCE_VERT } from "./appearance/shader";
+import { AppearanceUniforms } from "./appearance/uniforms";
 
 export interface LayerLook { palette: PaletteStop[] | null; sizeMul: number; opacityMul: number }
 export interface RenderInput {
@@ -19,7 +21,7 @@ export interface Renderer {
 }
 
 const SHAPES: Record<ParticleShape, number> = { soft: 0, hard: 1, ring: 2, spark: 3, square: 4, diamond: 5 };
-export const VERT = `#version 300 es
+export const VERT_CLASSIC = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aVel; layout(location=2) in vec3 aNrm; layout(location=3) in vec4 aMisc;
 uniform mat4 uView, uProj; uniform float uPx, uOrtho, uSize, uSizeVar, uSizeAtt, uTime, uOpacity, uEmission, uNorm, uEdge, uDepthFade, uDepthColor, uVelColor, uStretch, uLight, uSpin, uFocus, uRange;
@@ -83,7 +85,7 @@ void main(){
   if(beamEnergy>0.0001) col+=beamColor/max(beamEnergy,0.0001)*min(2.5,beamEnergy)*1.25;
   vCol = vec4(col*uEmission, a); vDir = dir; vStretch = stretch;
 }`;
-export const FRAG = `#version 300 es
+export const FRAG_CLASSIC = `#version 300 es
 precision mediump float;
 in vec4 vCol; in vec2 vDir; in float vStretch;
 uniform int uShape; uniform float uSoft;
@@ -100,6 +102,9 @@ void main(){
   if(a < 0.004) discard;
   o = vec4(vCol.rgb*vCol.a*a, vCol.a*a);
 }`;
+/** The shaders every renderer uses: the original particle shader plus the Appearance engine (see ./appearance/shader.ts). */
+export const VERT = APPEARANCE_VERT;
+export const FRAG = APPEARANCE_FRAG;
 const FS_VERT = `#version 300 es
 out vec2 uv; void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); uv = p; gl_Position = vec4(p*2.0-1.0,0.0,1.0); }`;
 export const DOWN = `#version 300 es
@@ -130,6 +135,7 @@ export class GLRenderer implements Renderer {
   info: RendererInfo = { kind: "webgl2", gpu: "", hdr: false, maxPoint: 64 };
   renderMs = 0;
   private beamFrame = createLightBeamFrame();
+  private appearance = new AppearanceUniforms();
   private gl!: WebGL2RenderingContext; private w = 1; private h = 1; private lost = false;
   private progs: Record<string, Prog> = {}; private vao!: WebGLVertexArrayObject; private bPos!: WebGLBuffer; private bVel!: WebGLBuffer; private bNrm!: WebGLBuffer; private bMisc!: WebGLBuffer; private palTex!: WebGLTexture; private emptyVao!: WebGLVertexArrayObject;
   private cap = 0; private seenAttr = -1; private seenN = -1; private misc = new Float32Array(0); private nrm8 = new Int8Array(0); private scene: RT[] = []; private chain: RT[] = []; private sceneIdx = 0; private palKey = ""; private fmtHdr = false; private onLost = (e: Event) => { e.preventDefault(); this.lost = true; }; private onRestored = () => { this.initGL(); this.lost = false; };
@@ -149,7 +155,7 @@ export class GLRenderer implements Renderer {
     this.info.maxPoint = (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array)[1];
     this.fmtHdr = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
     gl.getExtension("OES_texture_float_linear");
-    this.progs.pts = this.prog(VERT, FRAG, ["uView", "uProj", "uPx", "uOrtho", "uSize", "uSizeVar", "uSizeAtt", "uTime", "uOpacity", "uEmission", "uNorm", "uEdge", "uDepthFade", "uDepthColor", "uVelColor", "uStretch", "uLight", "uSpin", "uFocus", "uRange", "uLightDir", "uLayer", "uPalette", "uShape", "uSoft", "uBeamCount", "uBeamOriginLen", "uBeamDirWidth", "uBeamProfile", "uBeamAnim", "uBeamTint", "uBeamSideA", "uBeamSideB"]);
+    this.progs.pts = this.prog(VERT, FRAG, ["uView", "uProj", "uPx", "uOrtho", "uSize", "uSizeVar", "uSizeAtt", "uTime", "uOpacity", "uEmission", "uNorm", "uEdge", "uDepthFade", "uDepthColor", "uVelColor", "uStretch", "uLight", "uSpin", "uFocus", "uRange", "uLightDir", "uLayer", "uPalette", "uShape", "uSoft", "uBeamCount", "uBeamOriginLen", "uBeamDirWidth", "uBeamProfile", "uBeamAnim", "uBeamTint", "uBeamSideA", "uBeamSideB", "uAp"]);
     this.progs.down = this.prog(FS_VERT, DOWN, ["t", "px", "off"]); this.progs.up = this.prog(FS_VERT, UP, ["t", "px", "off"]); this.progs.fade = this.prog(FS_VERT, FADE, ["t", "k"]);
     this.progs.comp = this.prog(FS_VERT, COMPOSITE, ["scene", "bloom", "glow", "exposure", "vignette", "grain", "alphaMode", "transparent", "hasBloom", "seed", "bg"]);
     this.vao = gl.createVertexArray()!; this.emptyVao = gl.createVertexArray()!;
@@ -243,7 +249,7 @@ export class GLRenderer implements Renderer {
     gl.uniform1i(U.uBeamCount, this.beamFrame.count);
     gl.uniform4fv(U.uBeamOriginLen, this.beamFrame.originLength); gl.uniform4fv(U.uBeamDirWidth, this.beamFrame.directionWidth);
     gl.uniform4fv(U.uBeamProfile, this.beamFrame.profile); gl.uniform4fv(U.uBeamAnim, this.beamFrame.animation);
-    gl.uniform4fv(U.uBeamTint, this.beamFrame.tint); gl.uniform4fv(U.uBeamSideA, this.beamFrame.sideA); gl.uniform4fv(U.uBeamSideB, this.beamFrame.sideB);
+    gl.uniform4fv(U.uBeamTint, this.beamFrame.tint); gl.uniform4fv(U.uBeamSideA, this.beamFrame.sideA); gl.uniform4fv(U.uBeamSideB, this.beamFrame.sideB); gl.uniform4fv(U.uAp, this.appearance.update(look.appearance));
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.palTex); gl.uniform1i(U.uPalette, 1);
     gl.drawArrays(gl.POINTS, 0, n);
     gl.disable(gl.BLEND);

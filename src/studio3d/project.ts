@@ -6,6 +6,7 @@ import { makeBehavior, makeDeformer, newId, BEHAVIOR_TYPES, DEFORMER_TYPES } fro
 import { PALETTE_PRESETS } from "./palette";
 import { defaultParams, getGenerator, isGeneratorId, normalizeParams } from "./generators/index";
 import { applyBeamExtras, makeLightBeam } from "./lightBeams";
+import { normalizeAppearance3D } from "./appearance/types";
 
 export const DEFAULT_LOOK: Look = {
   palette: PALETTE_PRESETS[0].stops.map((s) => ({ ...s })), size: 0.0075, sizeVariation: 0.35, sizeAttenuation: true, opacity: 0.85, emission: 1.1, shape: "soft", softness: 0.8, blend: "additive",
@@ -90,6 +91,7 @@ function look(raw: unknown, base: Look): Look {
     lighting: n(raw.lighting, L.lighting, 0, 1), lightAzimuth: n(raw.lightAzimuth, L.lightAzimuth, -180, 180), lightElevation: n(raw.lightElevation, L.lightElevation, -90, 90), grain: n(raw.grain, L.grain, 0, 1), spin: n(raw.spin, L.spin, -6, 6),
     trails: n(raw.trails, L.trails, 0, 0.95), exposure: n(raw.exposure, L.exposure, 0.1, 6), background: color(raw.background, L.background), transparent: typeof raw.transparent === "boolean" ? raw.transparent : L.transparent,
     vignette: n(raw.vignette, L.vignette, 0, 1), autoNormalize: typeof raw.autoNormalize === "boolean" ? raw.autoNormalize : L.autoNormalize,
+    ...(isObj(raw.appearance) ? { appearance: normalizeAppearance3D(raw.appearance) } : L.appearance ? { appearance: L.appearance } : {}),
   };
 }
 export interface MigrationResult { project: Project3D; warnings: string[]; fromVersion: number }

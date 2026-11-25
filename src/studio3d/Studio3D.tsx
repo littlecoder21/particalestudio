@@ -14,6 +14,9 @@ import { makeLightBeam } from "./lightBeams";
 import { PALETTE_PRESETS, samplePalette } from "./palette";
 import { clamp, EASING_NAMES, type EasingName } from "./math";
 import { GradientEditor, Range, Section, Segmented, Select, TextField, Toggle, Vec3Input } from "./controls3d";
+import { Appearance3DPanel } from "./appearance/Appearance3DPanel";
+import { patchAppearance3D, type Appearance3D } from "./appearance/types";
+import type { AppearanceLook3D } from "./appearance/presets";
 import { EXPORT_FORMATS, build3DProjectZip, exportSlug, generate3DCode, type CodeBundle, type ExportFormat } from "./codeExport";
 import exportRuntime from "virtual:studio3d-export-runtime";
 import type { ExportCapture } from "./export/bundle";
@@ -23,8 +26,8 @@ import type { ExportFrame } from "./export/ExportPanel";
 const ExportPanel = lazy(() => import("./export/ExportPanel"));
 
 const STORE_KEY = "particle-studio-3d-project-v1";
-type Tab = "presets" | "shape" | "dust" | "interact" | "text" | "motion" | "look" | "camera" | "timeline" | "export";
-const TABS: { id: Tab; label: string }[] = [{ id: "presets", label: "Presets" }, { id: "shape", label: "Shape" }, { id: "dust", label: "Dust & beams" }, { id: "interact", label: "Interact" }, { id: "text", label: "Text" }, { id: "motion", label: "Motion" }, { id: "look", label: "Look" }, { id: "camera", label: "Camera" }, { id: "timeline", label: "Timeline" }, { id: "export", label: "Export" }];
+type Tab = "presets" | "shape" | "dust" | "interact" | "text" | "motion" | "look" | "appear" | "camera" | "timeline" | "export";
+const TABS: { id: Tab; label: string }[] = [{ id: "presets", label: "Presets" }, { id: "shape", label: "Shape" }, { id: "dust", label: "Dust & beams" }, { id: "interact", label: "Interact" }, { id: "text", label: "Text" }, { id: "motion", label: "Motion" }, { id: "look", label: "Look" }, { id: "appear", label: "Appear" }, { id: "camera", label: "Camera" }, { id: "timeline", label: "Timeline" }, { id: "export", label: "Export" }];
 const DUST_PRESETS: { id: GeneratorId; label: string }[] = [
   { id: "dust-cloud", label: "Dust Cloud" },
   { id: "dust-veil", label: "Dust Veil" },
@@ -331,7 +334,7 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
 
   /* actions */
   const choosePreset = (id: GeneratorId) => {
-    morphDur.current = 1.8; const next = projectFromGenerator(id, projRef.current); camRef.current?.apply({ ...next.camera, autoRotate: next.camera.autoRotate }); setProject(next);
+    morphDur.current = 1.8; const next = projectFromGenerator(id, projRef.current); const keep = projRef.current.look.appearance; if (keep) next.look = { ...next.look, appearance: keep }; camRef.current?.apply({ ...next.camera, autoRotate: next.camera.autoRotate }); setProject(next);
   };
   const addLayer = (g: GeneratorId) => upd((p) => { if (p.layers.length >= MAX_LAYERS) return p; const l = makeLayer(g, { seed: p.layers.length + 1, share: 0.5, name: getGenerator(g).name }); return { ...p, layers: [...p.layers, l], activeLayer: l.id }; });
   const setLayer = (id: string, patch: Partial<Layer>) => upd((p) => ({ ...p, layers: p.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
@@ -351,6 +354,11 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
     });
   };
   const setLook = (patch: Partial<Look>) => upd((p) => ({ ...p, look: { ...p.look, ...patch } }));
+  const setAppearance = (next: Appearance3D) => setLook({ appearance: next });
+  const applyScene = (scene: AppearanceLook3D) => {
+    choosePreset(scene.generator);
+    upd((p) => ({ ...p, look: { ...p.look, ...scene.look, appearance: patchAppearance3D(undefined, { ...scene.appearance, enabled: true }) } }));
+  };
   const snapshotInput = (): RenderInput | null => { const s = simRef.current, c = camRef.current; if (!s || !c) return null; const p = projRef.current; return { n: s.active, pos: s.pos, vel: s.vel, nrm: s.nrm, t: s.t, size: s.size, alpha: s.alpha, phase: s.phase, layer: s.layer, attrVersion: s.attrVersion + 1000000, time: s.time, camera: c, look: p.look, layers: p.layers.map((l) => ({ palette: l.palette, sizeMul: l.sizeMul, opacityMul: l.opacityMul })), beams: p.beams, bloomLevel: QUALITY[p.quality].bloom, focus: c.distance, range: Math.max(0.5, s.radius) }; };
   /** Snapshot of the live scene for the Website / Standalone / Project exporters. Copies, so the sim can keep running. */
   const captureExport = (drawn?: number): ExportCapture | null => {
@@ -744,7 +752,8 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
       </Section>
     </>
   );
-  const body = { presets, shape, dust: beamPanel, interact, text: textPanel, motion, look, camera, timeline, export: exportPanel }[tab];
+  const appear = <Appearance3DPanel look={project.look} onAppearance={setAppearance} onScene={applyScene} />;
+  const body = { presets, shape, dust: beamPanel, interact, text: textPanel, motion, look, appear, camera, timeline, export: exportPanel }[tab];
 
   return (
     <div className="studio s3d" data-active={active}>

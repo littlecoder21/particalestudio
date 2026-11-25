@@ -137,6 +137,8 @@ export interface Look {
   transparent: boolean;
   vignette: number;
   autoNormalize: boolean;
+  /** Particle Appearance engine (optional; absent = classic rendering). */
+  appearance?: import("./appearance/types").Appearance3D;
 }
 
 export type BehaviorType =

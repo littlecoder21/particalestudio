@@ -10,6 +10,7 @@
  */
 import { COMPOSITE, DOWN, FADE, FRAG, UP, VERT } from "../renderer";
 import { createLightBeamFrame, updateLightBeamFrame } from "../lightBeams";
+import { AppearanceUniforms } from "../appearance/uniforms";
 import { paletteBytes, parseColor } from "../palette";
 
 const strip = (source) => source.replace(/^#version 300 es\s*/, "");
@@ -117,6 +118,7 @@ export function makeParticleRenderer(THREE) {
       this.fixedData = null;
       this.disposed = false;
       this.beamFrame = createLightBeamFrame();
+      this.appearanceUniforms = new AppearanceUniforms();
 
       const gl = this.renderer.getContext();
       const hdr = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
@@ -191,6 +193,7 @@ export function makeParticleRenderer(THREE) {
         uBeamTint: { value: this.beamFrame.tint },
         uBeamSideA: { value: this.beamFrame.sideA },
         uBeamSideB: { value: this.beamFrame.sideB },
+        uAp: { value: this.appearanceUniforms.data },
       }, ADDITIVE);
       // Scenes without per-particle velocity leave aVel unbound: give the shader a constant zero instead.
       material.defaultAttributeValues = { ...material.defaultAttributeValues, aVel: [0, 0, 0] };
@@ -345,6 +348,7 @@ export function makeParticleRenderer(THREE) {
       uniforms.uBeamTint.value = this.beamFrame.tint;
       uniforms.uBeamSideA.value = this.beamFrame.sideA;
       uniforms.uBeamSideB.value = this.beamFrame.sideB;
+      uniforms.uAp.value = this.appearanceUniforms.update(look.appearance);
     }
 
     renderPass(material, target) {

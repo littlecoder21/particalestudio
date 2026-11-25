@@ -1,0 +1,28 @@
+/* Appear tab. Colours fall back gracefully if the studio theme variables are missing. */
+.ap3 { display: flex; flex-direction: column; gap: 10px; }
+.ap3.ap3-off, .ap3 .ap3-off { opacity: 0.62; }
+.ap3 .ap3-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ap3 .ap3-tile {
+  display: grid; grid-template-columns: 22px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center;
+  text-align: left; padding: 7px 8px; border-radius: 8px; cursor: pointer; font: inherit; color: inherit;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.ap3 .ap3-tile:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.22); }
+.ap3 .ap3-tile i { grid-row: 1 / span 2; width: 22px; height: 22px; border-radius: 50%; box-shadow: 0 0 10px rgba(255, 255, 255, 0.18); }
+.ap3 .ap3-tile b { font-size: 12px; font-weight: 600; line-height: 1.2; }
+.ap3 .ap3-tile small { font-size: 10.5px; opacity: 0.6; line-height: 1.25; }
+.ap3 .ap3-group { border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; background: rgba(255, 255, 255, 0.02); }
+.ap3 .ap3-group > summary { cursor: pointer; padding: 9px 11px; font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em; list-style: none; }
+.ap3 .ap3-group > summary::-webkit-details-marker { display: none; }
+.ap3 .ap3-group > summary::after { content: "+"; float: right; opacity: 0.55; }
+.ap3 .ap3-group[open] > summary::after { content: "−"; }
+.ap3 .ap3-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 11px 11px; }
+.ap3 .ap3-sub { margin: 8px 0 0; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.55; }
+.ap3 .ap3-color { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.ap3 .ap3-color > span { flex: 1; }
+.ap3 .ap3-color input[type="color"] { width: 34px; height: 24px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; background: none; }
+.ap3 .ap3-auto { display: flex; align-items: center; gap: 4px; font-size: 11px; opacity: 0.75; }
+.ap3 .ap3-stopbar { height: 12px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.15); }
+.ap3 .ap3-stoprow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.ap3 .ap3-stop { display: inline-flex; align-items: center; gap: 2px; }
+.ap3 .ap3-stop input[type="color"] { width: 30px; height: 24px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; background: none; }

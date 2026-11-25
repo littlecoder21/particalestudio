@@ -2,6 +2,7 @@ import { OrbitCamera } from "./camera";
 import { PointerController } from "./interaction";
 import { COMPOSITE, DOWN, FADE, FRAG, UP, VERT } from "./renderer";
 import { createLightBeamFrame, updateLightBeamFrame } from "./lightBeams";
+import { AppearanceUniforms } from "./appearance/uniforms";
 import { paletteBytes, parseColor } from "./palette";
 import { Simulation } from "./simulation";
 import { QUALITY } from "./types";
@@ -72,6 +73,7 @@ class ThreeParticleRenderer {
     this.seenCount = -1;
     this.paletteKey = "";
     this.beamFrame = createLightBeamFrame();
+    this.appearanceUniforms = new AppearanceUniforms();
 
     const gl = this.renderer.getContext();
     const hdr = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
@@ -176,6 +178,7 @@ class ThreeParticleRenderer {
       uBeamTint: { value: this.beamFrame.tint },
       uBeamSideA: { value: this.beamFrame.sideA },
       uBeamSideB: { value: this.beamFrame.sideB },
+      uAp: { value: this.appearanceUniforms.data },
     }, {
       transparent: true,
       blending: THREE.CustomBlending,
@@ -315,6 +318,7 @@ class ThreeParticleRenderer {
     uniforms.uBeamTint.value = this.beamFrame.tint;
     uniforms.uBeamSideA.value = this.beamFrame.sideA;
     uniforms.uBeamSideB.value = this.beamFrame.sideB;
+    uniforms.uAp.value = this.appearanceUniforms.update(look.appearance);
   }
 
   renderPass(material, target) {
