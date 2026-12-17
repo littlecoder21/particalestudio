@@ -5,11 +5,14 @@ import { paletteBytes, parseColor } from "./palette";
 import { createLightBeamFrame, updateLightBeamFrame } from "./lightBeams";
 import { APPEARANCE_FRAG, APPEARANCE_VERT } from "./appearance/shader";
 import { AppearanceUniforms } from "./appearance/uniforms";
+import type { RenderQuality } from "./render/quality";
 
 export interface LayerLook { palette: PaletteStop[] | null; sizeMul: number; opacityMul: number }
 export interface RenderInput {
   n: number; pos: Float32Array; vel: Float32Array; nrm: Float32Array; t: Float32Array; size: Float32Array; alpha: Float32Array; phase: Float32Array; layer: Uint8Array;
   attrVersion: number; time: number; camera: OrbitCamera; look: Look; layers: LayerLook[]; beams: LightBeam[]; bloomLevel: number; focus: number; range: number;
+  /** Bumps whenever pos / vel changed, so the renderer can skip re-uploading unchanged data. Absent = always upload. */
+  simVersion?: number;
 }
 export interface RendererInfo { kind: "webgl2" | "canvas2d"; gpu: string; hdr: boolean; maxPoint: number }
 export interface Renderer {
@@ -18,6 +21,8 @@ export interface Renderer {
   render(inp: RenderInput, transparent?: boolean): void;
   snapshot(inp: RenderInput, w: number, h: number, transparent: boolean): Promise<Blob | null>;
   dispose(): void;
+  /** Applies a resolved quality level (resolution scale, DPR cap, bloom). Optional: renderers without tiers ignore it. */
+  applyQuality?(q: RenderQuality): void;
 }
 
 const SHAPES: Record<ParticleShape, number> = { soft: 0, hard: 1, ring: 2, spark: 3, square: 4, diamond: 5 };
@@ -134,6 +139,13 @@ type Prog = { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> };
 export class GLRenderer implements Renderer {
   info: RendererInfo = { kind: "webgl2", gpu: "", hdr: false, maxPoint: 64 };
   renderMs = 0;
+  /** Set false to run the original upload / palette / allocation path (used for A/B benchmarks). */
+  optimizations = true;
+  /** GPU time of the last finished frame in ms; 0 when EXT_disjoint_timer_query_webgl2 is unavailable. */
+  gpuMs = 0;
+  private seenSim = -1; private seenPosN = -1; private velFresh = false; private pal: PaletteStop[][] = []; private layBuf = new Float32Array(16);
+  private resScale = 1; private dprCap = 4; private lastCss: [number, number, number] | null = null;
+  private tq: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null; private tqActive: WebGLQuery | null = null; private tqPending: WebGLQuery[] = [];
   private beamFrame = createLightBeamFrame();
   private appearance = new AppearanceUniforms();
   private gl!: WebGL2RenderingContext; private w = 1; private h = 1; private lost = false;
@@ -149,12 +161,13 @@ export class GLRenderer implements Renderer {
   private initGL() {
     const gl = this.canvas.getContext("webgl2", { antialias: false, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: "high-performance" });
     if (!gl) throw new Error("WebGL2 unavailable");
-    this.gl = gl; this.progs = {}; this.scene = []; this.chain = []; this.cap = 0; this.seenAttr = -1; this.seenN = -1;
+    this.gl = gl; this.progs = {}; this.scene = []; this.chain = []; this.cap = 0; this.seenAttr = -1; this.seenN = -1; this.seenSim = -1; this.seenPosN = -1; this.velFresh = false; this.pal = []; this.tqActive = null; this.tqPending = [];
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
     this.info.gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : "WebGL2";
     this.info.maxPoint = (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array)[1];
     this.fmtHdr = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
     gl.getExtension("OES_texture_float_linear");
+    const tqe = gl.getExtension("EXT_disjoint_timer_query_webgl2"); this.tq = tqe ? { TIME_ELAPSED_EXT: tqe.TIME_ELAPSED_EXT, GPU_DISJOINT_EXT: tqe.GPU_DISJOINT_EXT } : null;
     this.progs.pts = this.prog(VERT, FRAG, ["uView", "uProj", "uPx", "uOrtho", "uSize", "uSizeVar", "uSizeAtt", "uTime", "uOpacity", "uEmission", "uNorm", "uEdge", "uDepthFade", "uDepthColor", "uVelColor", "uStretch", "uLight", "uSpin", "uFocus", "uRange", "uLightDir", "uLayer", "uPalette", "uShape", "uSoft", "uBeamCount", "uBeamOriginLen", "uBeamDirWidth", "uBeamProfile", "uBeamAnim", "uBeamTint", "uBeamSideA", "uBeamSideB", "uAp"]);
     this.progs.down = this.prog(FS_VERT, DOWN, ["t", "px", "off"]); this.progs.up = this.prog(FS_VERT, UP, ["t", "px", "off"]); this.progs.fade = this.prog(FS_VERT, FADE, ["t", "k"]);
     this.progs.comp = this.prog(FS_VERT, COMPOSITE, ["scene", "bloom", "glow", "exposure", "vignette", "grain", "alphaMode", "transparent", "hasBloom", "seed", "bg"]);
@@ -192,7 +205,9 @@ export class GLRenderer implements Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   resize(cssW: number, cssH: number, dpr: number) {
-    const w = Math.max(2, Math.floor(cssW * dpr)), h = Math.max(2, Math.floor(cssH * dpr));
+    this.lastCss = [cssW, cssH, dpr];
+    const k = this.optimizations ? Math.max(0.25, Math.min(dpr, this.dprCap) * this.resScale) : dpr;
+    const w = Math.max(2, Math.floor(cssW * k)), h = Math.max(2, Math.floor(cssH * k));
     if (w === this.w && h === this.h && this.canvas.width === w) return;
     this.canvas.width = w; this.canvas.height = h; this.w = w; this.h = h;
     if (!this.lost) this.makeTargets();
@@ -204,13 +219,14 @@ export class GLRenderer implements Renderer {
     gl.bindVertexArray(this.vao);
     const set = (buf: WebGLBuffer, loc: number, size: number, type: number, norm: boolean, bytes: number) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, this.cap * bytes, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, norm, 0, 0); };
     set(this.bPos, 0, 3, gl.FLOAT, false, 12); set(this.bVel, 1, 3, gl.FLOAT, false, 12); set(this.bNrm, 2, 3, gl.BYTE, true, 4 * 3); set(this.bMisc, 3, 4, gl.FLOAT, false, 16);
-    this.misc = new Float32Array(this.cap * 4); this.nrm8 = new Int8Array(this.cap * 3); this.seenAttr = -1;
+    this.misc = new Float32Array(this.cap * 4); this.nrm8 = new Int8Array(this.cap * 3); this.seenAttr = -1; this.seenSim = -1; this.velFresh = false;
   }
   render(inp: RenderInput, transparent = false) {
     if (this.lost) return;
     const t0 = performance.now(), gl = this.gl, { look, camera: cam, n } = inp;
     if (n <= 0) return;
     this.ensureBuffers(n);
+    if (this.optimizations) this.gpuBegin();
     // static-ish attributes
     if (inp.attrVersion !== this.seenAttr || n !== this.seenN) {
       const m = this.misc, q = this.nrm8;
@@ -219,11 +235,22 @@ export class GLRenderer implements Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.bNrm); gl.bufferSubData(gl.ARRAY_BUFFER, 0, q, 0, n * 3);
       this.seenAttr = inp.attrVersion; this.seenN = n;
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.pos, 0, n * 3);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bVel); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.vel, 0, n * 3);
-    // palette
-    const rows = [0, 1, 2, 3].map((i) => inp.layers[i]?.palette ?? look.palette), key = JSON.stringify(rows);
-    if (key !== this.palKey) { this.palKey = key; gl.bindTexture(gl.TEXTURE_2D, this.palTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 4, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes(rows)); }
+    // positions / velocities: upload only when the simulation changed them; velocity only when something reads it
+    const needVel = !this.optimizations || look.velocityStretch > 0.0001 || look.velocityColor > 0.0001 || this.appearance.update(look.appearance)[0] > 0.5;
+    const sv = inp.simVersion, dirty = !this.optimizations || sv === undefined || sv !== this.seenSim || n !== this.seenPosN;
+    if (dirty) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.pos, 0, n * 3);
+      if (needVel) { gl.bindBuffer(gl.ARRAY_BUFFER, this.bVel); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.vel, 0, n * 3); }
+      this.velFresh = needVel; this.seenSim = sv ?? -1; this.seenPosN = n;
+    } else if (needVel && !this.velFresh) { gl.bindBuffer(gl.ARRAY_BUFFER, this.bVel); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.vel, 0, n * 3); this.velFresh = true; }
+    // palette: re-bake only when a palette array changes identity (project state is immutable)
+    if (!this.optimizations) {
+      const rows = [0, 1, 2, 3].map((i) => inp.layers[i]?.palette ?? look.palette), key = JSON.stringify(rows);
+      if (key !== this.palKey) { this.palKey = key; gl.bindTexture(gl.TEXTURE_2D, this.palTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 4, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes(rows)); }
+    } else {
+      const p0 = inp.layers[0]?.palette ?? look.palette, p1 = inp.layers[1]?.palette ?? look.palette, p2 = inp.layers[2]?.palette ?? look.palette, p3 = inp.layers[3]?.palette ?? look.palette, pr = this.pal;
+      if (p0 !== pr[0] || p1 !== pr[1] || p2 !== pr[2] || p3 !== pr[3]) { this.pal = [p0, p1, p2, p3]; gl.bindTexture(gl.TEXTURE_2D, this.palTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 4, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes(this.pal)); }
+    }
     const useTrail = look.trails > 0.01;
     const cur = this.scene[this.sceneIdx], prev = this.scene[1 - this.sceneIdx];
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
@@ -244,7 +271,7 @@ export class GLRenderer implements Renderer {
     gl.uniform1f(U.uEdge, look.edgeBrightness); gl.uniform1f(U.uDepthFade, look.depthFade); gl.uniform1f(U.uDepthColor, look.depthColor); gl.uniform1f(U.uVelColor, look.velocityColor); gl.uniform1f(U.uStretch, look.velocityStretch);
     gl.uniform1f(U.uLight, look.lighting); gl.uniform1f(U.uSpin, look.spin); gl.uniform1f(U.uFocus, inp.focus); gl.uniform1f(U.uRange, Math.max(0.1, inp.range));
     gl.uniform3f(U.uLightDir, Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
-    const lay = new Float32Array(16); for (let i = 0; i < 4; i++) { lay[i * 4] = inp.layers[i]?.sizeMul ?? 1; lay[i * 4 + 1] = inp.layers[i]?.opacityMul ?? 1; }
+    const lay = this.optimizations ? this.layBuf : new Float32Array(16); for (let i = 0; i < 4; i++) { lay[i * 4] = inp.layers[i]?.sizeMul ?? 1; lay[i * 4 + 1] = inp.layers[i]?.opacityMul ?? 1; }
     gl.uniform4fv(U.uLayer, lay); gl.uniform1i(U.uShape, SHAPES[look.shape] ?? 0); gl.uniform1f(U.uSoft, look.softness);
     gl.uniform1i(U.uBeamCount, this.beamFrame.count);
     gl.uniform4fv(U.uBeamOriginLen, this.beamFrame.originLength); gl.uniform4fv(U.uBeamDirWidth, this.beamFrame.directionWidth);
@@ -273,7 +300,25 @@ export class GLRenderer implements Renderer {
     gl.uniform1f(C.transparent, transparent || look.transparent ? 1 : 0); gl.uniform1f(C.hasBloom, doBloom ? 1 : 0); gl.uniform1f(C.seed, (inp.time * 7.13) % 100); gl.uniform3f(C.bg, bg[0] / 255, bg[1] / 255, bg[2] / 255);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.sceneIdx = 1 - this.sceneIdx;
+    if (this.optimizations) this.gpuEnd();
     this.renderMs = this.renderMs * 0.9 + (performance.now() - t0) * 0.1;
+  }
+  /** Applies a resolved quality level: backing-store resolution (DPR cap × scale) is re-derived from the last known CSS size. */
+  applyQuality(q: RenderQuality) {
+    this.resScale = q.resolutionScale; this.dprCap = q.dprCap;
+    if (this.lastCss) this.resize(this.lastCss[0], this.lastCss[1], this.lastCss[2]);
+  }
+  private gpuBegin() {
+    const tq = this.tq; if (!tq || this.tqActive || this.tqPending.length > 3) return;
+    const gl = this.gl, q = gl.createQuery(); if (!q) return;
+    gl.beginQuery(tq.TIME_ELAPSED_EXT, q); this.tqActive = q;
+  }
+  private gpuEnd() {
+    const tq = this.tq, gl = this.gl; if (!tq) return;
+    if (this.tqActive) { gl.endQuery(tq.TIME_ELAPSED_EXT); this.tqPending.push(this.tqActive); this.tqActive = null; }
+    const q = this.tqPending[0]; if (!q) return;
+    if (gl.getParameter(tq.GPU_DISJOINT_EXT)) { for (const p of this.tqPending) gl.deleteQuery(p); this.tqPending = []; return; }
+    if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) { const ms = (gl.getQueryParameter(q, gl.QUERY_RESULT) as number) / 1e6; this.gpuMs = this.gpuMs ? this.gpuMs * 0.8 + ms * 0.2 : ms; gl.deleteQuery(q); this.tqPending.shift(); }
   }
   private fs(name: string) { const gl = this.gl; gl.useProgram(this.progs[name].p); gl.bindVertexArray(this.emptyVao); }
   snapshot(inp: RenderInput, w: number, h: number, transparent: boolean): Promise<Blob | null> {

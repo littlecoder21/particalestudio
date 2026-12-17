@@ -4,9 +4,12 @@ import type { Behavior, BehaviorType, Deformer, DeformerType, GeneratorId, Layer
 import { MAX_LAYERS, MAX_LIGHT_BEAMS, QUALITY } from "./types";
 import { OrbitCamera } from "./camera";
 import { Simulation } from "./simulation";
-import { GLRenderer, type Renderer, type RenderInput } from "./renderer";
-import { createRenderer } from "./renderer2d";
-import { PointerController } from "./interaction";
+import type { Renderer, RenderInput } from "./renderer";
+import { useRenderEngine, INITIAL_STATS, type StudioStats } from "./render/useRenderEngine";
+import { EngineBar } from "./render/EngineBar";
+import { RendererPanel, ParticleCountRange } from "./render/RendererPanel";
+import { normalizeRenderSettings, type QualityMode, type RenderEngine, type RenderSettings } from "./render/settings";
+import { Lite2DExport } from "./export/lite2d/Lite2DExportPanel";
 import { GENERATORS, buildFormation, generateLayer, getGenerator, defaultParams } from "./generators/index";
 import { BEHAVIOR_DEFS, BEHAVIOR_TYPES, DEFORMER_DEFS, DEFORMER_TYPES, makeBehavior, makeDeformer, newId } from "./behaviors";
 import { DEFAULT_LOOK, defaultProject, makeLayer, migrateProject, projectFromGenerator, serializeProject } from "./project";
@@ -105,12 +108,11 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
   const [collapsed, setCollapsed] = useState(false);
   const [dockFrac, setDockFrac] = useState<number>(loadDock);
   const [settle, setSettle] = useState(0);
-  const [stats, setStats] = useState({ fps: 0, sim: 0, gpu: 0, n: 0, backend: "", gpuName: "", hdr: false, active: 1 });
+  const [stats, setStats] = useState<StudioStats>(INITIAL_STATS);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [playing, setPlaying] = useState(false);
-  const [adaptive, setAdaptive] = useState(true);
   const [expOpts, setExpOpts] = useState({ scale: 2, transparent: false, seconds: 8 });
   const [recording, setRecording] = useState(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -123,7 +125,6 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
   const rendRef = useRef<Renderer | null>(null);
   const projRef = useRef(project); projRef.current = project;
   const activeRef = useRef(active); activeRef.current = active;
-  const adaptiveRef = useRef(adaptive); adaptiveRef.current = adaptive;
   const morphDur = useRef(0.5);
   const firstLoad = useRef(true);
   const playRef = useRef({ playing: false, idx: 0, t: 0, dir: 1 });
@@ -132,6 +133,10 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
   const count = Math.min(project.count, q.maxCount);
   const activeLayer = project.layers.find((l) => l.id === project.activeLayer) ?? project.layers[0];
   const upd = useCallback((fn: (p: Project3D) => Project3D) => setProject((p) => fn(p)), []);
+  const renderSettings = normalizeRenderSettings(project.render);
+  const setRenderSettings = (next: RenderSettings) => upd((p) => ({ ...p, render: next }));
+  const setEngine = (engine: RenderEngine) => setRenderSettings({ ...renderSettings, engine });
+  const setMode = (mode: QualityMode) => setRenderSettings({ ...renderSettings, mode });
   const createExportBundle = () => {
     const current = projRef.current;
     const camera = camRef.current;
@@ -241,48 +246,8 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
     }
   };
 
-  /* engine lifecycle */
-  useEffect(() => {
-    const canvas = canvasRef.current!, host = hostRef.current!;
-    const sim = new Simulation(), cam = new OrbitCamera(), renderer = createRenderer(canvas, GLRenderer, GLRenderer.supported);
-    simRef.current = sim; camRef.current = cam; rendRef.current = renderer; cam.apply(projRef.current.camera);
-    const ptr = new PointerController(canvas, cam, sim, () => projRef.current.interaction);
-    const ro = new ResizeObserver(() => { const r = host.getBoundingClientRect(); renderer.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, QUALITY[projRef.current.quality].dpr)); });
-    ro.observe(host);
-    let raf = 0, last = performance.now(), acc = 0, frames = 0, slow = 0, fast = 0, scale = 1, statT = performance.now(), visible = true;
-    const io = new IntersectionObserver((e) => { visible = e[0]?.isIntersecting ?? true; }); io.observe(host);
-    const loop = (now: number) => {
-      raf = requestAnimationFrame(loop);
-      if (!activeRef.current || document.hidden || !visible) { last = now; return; }
-      const dt = Math.min(0.1, (now - last) / 1000); last = now;
-      const p = projRef.current, pr = playRef.current;
-      if (pr.playing && !sim.morphing && p.timeline.steps.length) {
-        pr.t += dt;
-        const step = p.timeline.steps[pr.idx % p.timeline.steps.length];
-        if (pr.t >= step.hold) {
-          pr.t = 0;
-          let next = pr.idx + pr.dir;
-          if (p.timeline.mode === "pingpong") { if (next >= p.timeline.steps.length || next < 0) { pr.dir = -pr.dir; next = pr.idx + pr.dir; } }
-          else if (next >= p.timeline.steps.length) { if (p.timeline.mode === "once") { pr.playing = false; setPlaying(false); next = pr.idx; } else next = 0; }
-          if (next !== pr.idx || !pr.playing) {
-            pr.idx = Math.max(0, Math.min(p.timeline.steps.length - 1, next));
-            const g = p.timeline.steps[pr.idx].generator, f = buildFormation([makeLayer(g)], Math.min(p.count, QUALITY[p.quality].maxCount), 1);
-            sim.morphTo(f, { duration: p.timeline.morph, easing: p.timeline.easing });
-          }
-        }
-      }
-      const t0 = performance.now();
-      sim.update(dt); cam.update(dt);
-      const simMs = performance.now() - t0;
-      const input: RenderInput = { n: sim.active, pos: sim.pos, vel: sim.vel, nrm: sim.nrm, t: sim.t, size: sim.size, alpha: sim.alpha, phase: sim.phase, layer: sim.layer, attrVersion: sim.attrVersion, time: sim.time, camera: cam, look: p.look, layers: p.layers.map((l) => ({ palette: l.palette, sizeMul: l.sizeMul, opacityMul: l.opacityMul })), beams: p.beams, bloomLevel: QUALITY[p.quality].bloom, focus: cam.distance, range: Math.max(0.5, sim.radius) };
-      renderer.render(input);
-      frames++; acc += dt;
-      if (adaptiveRef.current) { const ft = dt * 1000; if (ft > 24) { slow++; fast = 0; } else if (ft < 14) { fast++; slow = 0; } else { slow = 0; fast = 0; } if (slow > 40 && scale > 0.25) { scale *= 0.85; sim.setActiveFraction(scale); slow = 0; } if (fast > 240 && scale < 1) { scale = Math.min(1, scale * 1.08); sim.setActiveFraction(scale); fast = 0; } } else if (scale < 1) { scale = 1; sim.setActiveFraction(1); }
-      if (now - statT > 600) { setStats({ fps: Math.round(frames / Math.max(0.001, acc)), sim: Math.round(simMs * 10) / 10, gpu: Math.round(renderer.renderMs * 10) / 10, n: sim.active, backend: renderer.info.kind, gpuName: renderer.info.gpu, hdr: renderer.info.hdr, active: scale }); frames = 0; acc = 0; statT = now; }
-    };
-    raf = requestAnimationFrame(loop);
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); ptr.dispose(); renderer.dispose(); simRef.current = null; rendRef.current = null; };
-  }, []);
+  /* rendering engine: simulation + loop run once; the WebGL / Canvas 2D backend is rebuilt on a fresh <canvas> when it changes */
+  const engineState = useRenderEngine({ project, canvasRef, hostRef, simRef, camRef, rendRef, projRef, activeRef, playRef, setStats, setPlaying, setNotice });
 
   /* formation: debounce regeneration, morph on change */
   const genKey = useMemo(() => JSON.stringify([project.layers.map((l) => [l.generator, l.params, l.seed, l.share, l.visible, l.offset, l.scale, l.rotY]), count]), [project.layers, count]);
@@ -303,7 +268,6 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [genKey]);
-  useEffect(() => { simRef.current?.configure(project.sim, project.behaviors, project.deformers, q); }, [project.sim, project.behaviors, project.deformers, q]);
   useEffect(() => { const c = camRef.current; if (!c) return; c.ortho = project.camera.projection === "orthographic"; c.fov = project.camera.fov; c.autoRotate = project.camera.autoRotate; c.near = project.camera.near; c.far = project.camera.far; }, [project.camera.projection, project.camera.fov, project.camera.autoRotate, project.camera.near, project.camera.far]);
   useEffect(() => { const r = hostRef.current?.getBoundingClientRect(); if (r) rendRef.current?.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, q.dpr)); }, [q.dpr]);
   useEffect(() => { const id = window.setTimeout(() => { try { localStorage.setItem(STORE_KEY, JSON.stringify(project)); } catch { /* ignore */ } }, 700); return () => window.clearTimeout(id); }, [project]);
@@ -501,9 +465,9 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
   const shape = (
     <>
       <Section title="Particles">
-        <Range label="Particle count" value={project.count} min={2000} max={q.maxCount} step={1000} onChange={(v) => upd((p) => ({ ...p, count: v }))} hint={`Capped at ${q.maxCount.toLocaleString()} by the ${project.quality} quality level.`} />
+        <ParticleCountRange count={project.count} max={q.maxCount} onChange={(v) => upd((p) => ({ ...p, count: v }))} hint={`Capped at ${q.maxCount.toLocaleString()} by the ${project.quality} quality level.`} />
         <Select label="Quality" value={project.quality} options={(["low", "medium", "high", "ultra"] as QualityLevel[]).map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) }))} onChange={(v) => upd((p) => ({ ...p, quality: v }))} />
-        <Toggle label="Adaptive quality (auto-reduce on slow devices)" value={adaptive} onChange={setAdaptive} />
+        <p className="s3-hint">Frame-rate adaptation lives in the header (Auto / Performance / Quality). It never changes the particle count.</p>
       </Section>
       <Section title="Layers" right={<Select value={"" as GeneratorId | ""} options={[{ value: "", label: "+ Add layer" } as never, ...GENERATORS.map((g) => ({ value: g.id, label: g.name }))]} onChange={(v) => v && addLayer(v as GeneratorId)} />}>
         <div className="s3-layers">
@@ -734,6 +698,7 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
         <div className="s3-actions"><button type="button" className="s3-btn" onClick={exportJson}>Save JSON</button><button type="button" className="s3-btn" onClick={() => fileRef.current?.click()}>Load JSON</button><input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importJson(f); e.target.value = ""; }} /></div>
         <button type="button" className="s3-btn danger" onClick={() => { morphDur.current = 1; const p = defaultProject(); setProject(p); camRef.current?.apply(p.camera); }}>Reset everything</button>
       </Section>
+      <Lite2DExport project={project} capture={() => captureExport()} notify={setNotice} />
       <Suspense fallback={<p className="s3-hint">Loading the exporter…</p>}>
         <ExportPanel project={project} capture={() => captureExport()} frame={exportFrame} notify={setNotice} />
       </Suspense>
@@ -748,24 +713,25 @@ export default function Studio3D({ active, modeSwitch, initialProject }: { activ
         <button type="button" className="s3-btn" disabled={recording} onClick={recordVideo}>{recording ? "Recording…" : "Record WebM"}</button>
       </Section>
       <Section title="Performance">
-        <dl className="s3-stats"><dt>Renderer</dt><dd>{stats.backend || "…"}{stats.hdr ? " · HDR" : ""}</dd><dt>GPU</dt><dd>{stats.gpuName || "—"}</dd><dt>Frame rate</dt><dd>{stats.fps} fps</dd><dt>Particles</dt><dd>{stats.n.toLocaleString()} / {count.toLocaleString()}</dd><dt>Simulation</dt><dd>{stats.sim} ms</dd><dt>Render</dt><dd>{stats.gpu} ms</dd></dl>
+        <dl className="s3-stats"><dt>Renderer</dt><dd>{stats.backend || "…"}{stats.hdr ? " · HDR" : ""}</dd><dt>GPU</dt><dd>{stats.gpuName || "—"}</dd><dt>Frame rate</dt><dd>{stats.fps} fps</dd><dt>Particles</dt><dd>{stats.n.toLocaleString()} / {count.toLocaleString()}</dd><dt>Simulation</dt><dd>{stats.sim} ms</dd><dt>Render</dt><dd>{stats.gpu} ms</dd><dt>Engine</dt><dd>{stats.engineLabel || "…"}</dd><dt>Quality</dt><dd>{stats.tierLabel || "—"}</dd><dt>Resolution</dt><dd>{stats.resolution || "—"}</dd>{stats.gpuTimer > 0 && <><dt>GPU time</dt><dd>{stats.gpuTimer} ms</dd></>}<dt>Sim state</dt><dd>{stats.idle ? "asleep (scene at rest)" : "running"}</dd></dl>
       </Section>
     </>
   );
   const appear = <Appearance3DPanel look={project.look} onAppearance={setAppearance} onScene={applyScene} />;
-  const body = { presets, shape, dust: beamPanel, interact, text: textPanel, motion, look, appear, camera, timeline, export: exportPanel }[tab];
+  const rendererPanel = <RendererPanel project={project} settings={renderSettings} state={engineState} onSettings={setRenderSettings} onEngine={setEngine} />;
+  const body = { presets, shape, dust: beamPanel, interact, text: textPanel, motion, look: <>{look}{rendererPanel}</>, appear, camera, timeline, export: exportPanel }[tab];
 
   return (
     <div className="studio s3d" data-active={active}>
       <header className="s3-top">
         <div className="s3-brand"><b>Particle Studio</b><span>3D engine</span></div>
         {modeSwitch}
-        <div className="s3-top-actions"><button type="button" className="s3-btn" onClick={explode}>Burst</button></div>
+        <div className="s3-top-actions"><EngineBar engine={engineState.engine} requested={engineState.requested} webglSupported={engineState.webglSupported} mode={renderSettings.mode} tierText={stats.tierLabel} onEngine={setEngine} onMode={setMode} /><button type="button" className="s3-btn" onClick={explode}>Burst</button></div>
       </header>
       <div className="s3-main" ref={workspaceRef} style={{ "--s3-dock-frac": dockFrac } as CSSProperties}>
         <div className="s3-view" ref={hostRef}>
-          <canvas ref={canvasRef} aria-label="3D particle preview" />
-          <div className="s3-hud"><b>{def.name}</b><span>{stats.n.toLocaleString()} particles · {stats.fps} fps{stats.active < 0.99 ? ` · adaptive ${Math.round(stats.active * 100)}%` : ""}</span></div>
+          <canvas key={engineState.engine} ref={canvasRef} aria-label="3D particle preview" />
+          <div className="s3-hud"><b>{def.name}</b><span>{stats.n.toLocaleString()} particles · {stats.fps} fps{stats.tierLabel ? ` · ${stats.engineLabel} · ${stats.tierLabel}` : ""}</span></div>
           {busy && <div className="s3-busy">Generating…</div>}
           {notice && <div className="s3-notice" role="status">{notice}</div>}
         </div>

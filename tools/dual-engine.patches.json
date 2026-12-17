@@ -1,0 +1,243 @@
+[
+ {
+  "file": "src/studio3d/types.ts",
+  "edits": [
+   {
+    "name": "Project3D.render",
+    "find": "  timeline: TimelineSettings;\n  quality: QualityLevel;\n}",
+    "replace": "  timeline: TimelineSettings;\n  quality: QualityLevel;\n  /** Renderer settings (engine, quality mode, per-engine options). Absent in projects saved before the dual engine: WebGL, Auto. */\n  render?: import(\"./render/settings\").RenderSettings;\n}"
+   }
+  ]
+ },
+ {
+  "file": "src/studio3d/project.ts",
+  "edits": [
+   {
+    "name": "import settings",
+    "find": "import { normalizeAppearance3D } from \"./appearance/types\";\n",
+    "replace": "import { normalizeAppearance3D } from \"./appearance/types\";\nimport { MIN_PARTICLES, cloneRenderSettings, defaultRenderSettings, normalizeRenderSettings } from \"./render/settings\";\n"
+   },
+   {
+    "name": "projectFromGenerator keeps render",
+    "find": "    quality: prev?.quality ?? \"high\",\n  };\n}",
+    "replace": "    quality: prev?.quality ?? \"high\",\n    render: prev?.render ? cloneRenderSettings(prev.render) : defaultRenderSettings(),\n  };\n}"
+   },
+   {
+    "name": "lower particle floor",
+    "find": "count: Math.round(n(raw.count, base.count, 1000, 400000))",
+    "replace": "count: Math.round(n(raw.count, base.count, MIN_PARTICLES, 400000))"
+   },
+   {
+    "name": "migrate render",
+    "find": "    quality: q,\n  };\n  return { project, warnings, fromVersion };",
+    "replace": "    quality: q,\n    render: normalizeRenderSettings(raw.render),\n  };\n  return { project, warnings, fromVersion };"
+   }
+  ]
+ },
+ {
+  "file": "src/studio3d/simulation.ts",
+  "edits": [
+   {
+    "name": "fields",
+    "find": "  cap = 0; n = 0; active = 0; time = 0; tick = 0; attrVersion = 0; stepMs = 0; paused = false;\n",
+    "replace": "  cap = 0; n = 0; active = 0; time = 0; tick = 0; attrVersion = 0; stepMs = 0; paused = false;\n  /** Bumps whenever pos / vel change. Renderers use it to skip re-uploading data that did not change. */\n  simVersion = 0;\n  /** True while the scene is provably at rest: nothing is simulated until something wakes it (see wake()). */\n  idle = false;\n  private sleepCheck = 0; private homeSynced = false; private deformSrc: Deformer[] | null = null; private deformList: Deformer[] = [];\n"
+   },
+   {
+    "name": "load wakes",
+    "find": "    this.massKey = \"\"; this.refreshMass(); this.attrVersion++;\n  }",
+    "replace": "    this.massKey = \"\"; this.refreshMass(); this.attrVersion++; this.simVersion++; this.wake();\n  }"
+   },
+   {
+    "name": "morph wakes",
+    "find": "    const oldN = this.n, n = f.n;\n    this.ensure(n);\n",
+    "replace": "    const oldN = this.n, n = f.n;\n    this.wake();\n    this.ensure(n);\n"
+   },
+   {
+    "name": "configure wakes on change",
+    "find": "    this.settings = sim; this.behaviors = behaviors; this.deformers = deformers; this.quality = quality;\n",
+    "replace": "    if (sim !== this.settings || behaviors !== this.behaviors || deformers !== this.deformers) this.wake();\n    this.settings = sim; this.behaviors = behaviors; this.deformers = deformers; this.quality = quality;\n"
+   },
+   {
+    "name": "reset",
+    "find": "  reset() { this.pos.set(this.home.subarray(0, this.n * 3)); this.vel.fill(0, 0, this.n * 3); }",
+    "replace": "  reset() { this.pos.set(this.home.subarray(0, this.n * 3)); this.vel.fill(0, 0, this.n * 3); this.simVersion++; this.wake(); }"
+   },
+   {
+    "name": "burst",
+    "find": "    const { pos, vel, phase } = this;\n",
+    "replace": "    this.wake(); this.simVersion++;\n    const { pos, vel, phase } = this;\n"
+   },
+   {
+    "name": "update sleeps",
+    "find": "    if (this.n === 0 || this.paused) return 0;\n    this.acc_t += Math.min(realDt, 0.1);\n",
+    "replace": "    if (this.n === 0 || this.paused) return 0;\n    if (this.idle) {\n      // Nothing can move: skip the whole step, but keep the clock running so time-based shader effects stay alive.\n      if (!this.pointerActive()) { this.time += Math.min(realDt, 0.1); this.stepMs *= 0.9; return 0; }\n      this.wake();\n    }\n    this.acc_t += Math.min(realDt, 0.1);\n"
+   },
+   {
+    "name": "update bumps version",
+    "find": "    if (steps === MAX_STEPS) this.acc_t = 0;\n",
+    "replace": "    if (steps === MAX_STEPS) this.acc_t = 0;\n    if (steps > 0) { this.simVersion++; this.maybeSleep(); }\n"
+   },
+   {
+    "name": "deformers cached",
+    "find": "    const n = this.n, hb = this.homeBase, h = this.home, t = this.time, list = this.deformers.filter((d) => d.enabled && d.amount !== 0);\n    if (!list.length) { h.set(hb.subarray(0, n * 3)); return; }\n",
+    "replace": "    const n = this.n, hb = this.homeBase, h = this.home, t = this.time, list = this.enabledDeformers();\n    if (!list.length) { if (!this.homeSynced || this.morphing) { h.set(hb.subarray(0, n * 3)); this.homeSynced = !this.morphing; } return; }\n    this.homeSynced = false;\n"
+   },
+   {
+    "name": "sleep helpers",
+    "find": "  /** One fixed integration step of length dt. */\n  step(dt: number) {",
+    "replace": "  /** Wakes a sleeping simulation. Called by every method that can change what the scene does. */\n  wake() { this.idle = false; this.sleepCheck = this.tick; this.homeSynced = false; }\n  private pointerActive() { for (const p of this.pointers) if (p.active && p.tool !== \"none\") return true; return false; }\n  /** The enabled deformers, recomputed only when the deformer list itself is replaced (project state is immutable). */\n  private enabledDeformers(): Deformer[] {\n    if (this.deformSrc !== this.deformers) { this.deformSrc = this.deformers; this.deformList = this.deformers.filter((d) => d.enabled && d.amount !== 0); }\n    return this.deformList;\n  }\n  /** 0 = something can still move on its own; 1 = at rest once velocities are zero; 2 = at rest once every particle is home. */\n  private restMode(): 0 | 1 | 2 {\n    if (this.morphing || this.pointerActive()) return 0;\n    for (const d of this.deformers) if (d.enabled && d.amount !== 0) return 0;\n    let home = false;\n    for (const b of this.behaviors) { if (!b.enabled) continue; if (b.type === \"home\") home = true; else if (b.type !== \"release\" && b.type !== \"drag\") return 0; }\n    return home ? 2 : 1;\n  }\n  /** Every 20 ticks: when the scene is at rest, snap it exactly to rest and go to sleep. */\n  private maybeSleep() {\n    if (this.tick - this.sleepCheck < 20) return;\n    this.sleepCheck = this.tick;\n    const mode = this.restMode(); if (!mode) return;\n    const { pos, vel, home } = this, m = this.active * 3;\n    for (let i = 0; i < m; i++) { const d = mode === 2 ? pos[i] - home[i] : 0, v = vel[i]; if (d * d > 1e-8 || v * v > 1e-8) return; }\n    if (mode === 2) pos.set(home.subarray(0, m));\n    vel.fill(0, 0, m); this.idle = true; this.simVersion++;\n  }\n\n  /** One fixed integration step of length dt. */\n  step(dt: number) {"
+   }
+  ]
+ },
+ {
+  "file": "src/studio3d/renderer.ts",
+  "edits": [
+   {
+    "name": "import quality type",
+    "find": "import { AppearanceUniforms } from \"./appearance/uniforms\";\n",
+    "replace": "import { AppearanceUniforms } from \"./appearance/uniforms\";\nimport type { RenderQuality } from \"./render/quality\";\n"
+   },
+   {
+    "name": "RenderInput.simVersion",
+    "find": "bloomLevel: number; focus: number; range: number;\n}\nexport interface RendererInfo",
+    "replace": "bloomLevel: number; focus: number; range: number;\n  /** Bumps whenever pos / vel changed, so the renderer can skip re-uploading unchanged data. Absent = always upload. */\n  simVersion?: number;\n}\nexport interface RendererInfo"
+   },
+   {
+    "name": "Renderer.applyQuality",
+    "find": "  dispose(): void;\n}\n\nconst SHAPES",
+    "replace": "  dispose(): void;\n  /** Applies a resolved quality level (resolution scale, DPR cap, bloom). Optional: renderers without tiers ignore it. */\n  applyQuality?(q: RenderQuality): void;\n}\n\nconst SHAPES"
+   },
+   {
+    "name": "fields",
+    "find": "  renderMs = 0;\n  private beamFrame = createLightBeamFrame();\n",
+    "replace": "  renderMs = 0;\n  /** Set false to run the original upload / palette / allocation path (used for A/B benchmarks). */\n  optimizations = true;\n  /** GPU time of the last finished frame in ms; 0 when EXT_disjoint_timer_query_webgl2 is unavailable. */\n  gpuMs = 0;\n  private seenSim = -1; private seenPosN = -1; private velFresh = false; private pal: PaletteStop[][] = []; private layBuf = new Float32Array(16);\n  private resScale = 1; private dprCap = 4; private lastCss: [number, number, number] | null = null;\n  private tq: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null; private tqActive: WebGLQuery | null = null; private tqPending: WebGLQuery[] = [];\n  private beamFrame = createLightBeamFrame();\n"
+   },
+   {
+    "name": "initGL resets",
+    "find": "this.chain = []; this.cap = 0; this.seenAttr = -1; this.seenN = -1;",
+    "replace": "this.chain = []; this.cap = 0; this.seenAttr = -1; this.seenN = -1; this.seenSim = -1; this.seenPosN = -1; this.velFresh = false; this.pal = []; this.tqActive = null; this.tqPending = [];"
+   },
+   {
+    "name": "timer extension",
+    "find": "    gl.getExtension(\"OES_texture_float_linear\");\n",
+    "replace": "    gl.getExtension(\"OES_texture_float_linear\");\n    const tqe = gl.getExtension(\"EXT_disjoint_timer_query_webgl2\"); this.tq = tqe ? { TIME_ELAPSED_EXT: tqe.TIME_ELAPSED_EXT, GPU_DISJOINT_EXT: tqe.GPU_DISJOINT_EXT } : null;\n"
+   },
+   {
+    "name": "resize with quality",
+    "find": "  resize(cssW: number, cssH: number, dpr: number) {\n    const w = Math.max(2, Math.floor(cssW * dpr)), h = Math.max(2, Math.floor(cssH * dpr));",
+    "replace": "  resize(cssW: number, cssH: number, dpr: number) {\n    this.lastCss = [cssW, cssH, dpr];\n    const k = this.optimizations ? Math.max(0.25, Math.min(dpr, this.dprCap) * this.resScale) : dpr;\n    const w = Math.max(2, Math.floor(cssW * k)), h = Math.max(2, Math.floor(cssH * k));"
+   },
+   {
+    "name": "ensureBuffers resets upload state",
+    "find": "this.nrm8 = new Int8Array(this.cap * 3); this.seenAttr = -1;",
+    "replace": "this.nrm8 = new Int8Array(this.cap * 3); this.seenAttr = -1; this.seenSim = -1; this.velFresh = false;"
+   },
+   {
+    "name": "gpu timer begin",
+    "find": "    this.ensureBuffers(n);\n    // static-ish attributes",
+    "replace": "    this.ensureBuffers(n);\n    if (this.optimizations) this.gpuBegin();\n    // static-ish attributes"
+   },
+   {
+    "name": "skip unchanged uploads, cache palette",
+    "find": "    gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.pos, 0, n * 3);\n    gl.bindBuffer(gl.ARRAY_BUFFER, this.bVel); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.vel, 0, n * 3);\n    // palette\n    const rows = [0, 1, 2, 3].map((i) => inp.layers[i]?.palette ?? look.palette), key = JSON.stringify(rows);\n    if (key !== this.palKey) { this.palKey = key; gl.bindTexture(gl.TEXTURE_2D, this.palTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 4, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes(rows)); }\n",
+    "replace": "    // positions / velocities: upload only when the simulation changed them; velocity only when something reads it\n    const needVel = !this.optimizations || look.velocityStretch > 0.0001 || look.velocityColor > 0.0001 || this.appearance.update(look.appearance)[0] > 0.5;\n    const sv = inp.simVersion, dirty = !this.optimizations || sv === undefined || sv !== this.seenSim || n !== this.seenPosN;\n    if (dirty) {\n      gl.bindBuffer(gl.ARRAY_BUFFER, this.bPos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.pos, 0, n * 3);\n      if (needVel) { gl.bindBuffer(gl.ARRAY_BUFFER, this.bVel); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.vel, 0, n * 3); }\n      this.velFresh = needVel; this.seenSim = sv ?? -1; this.seenPosN = n;\n    } else if (needVel && !this.velFresh) { gl.bindBuffer(gl.ARRAY_BUFFER, this.bVel); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inp.vel, 0, n * 3); this.velFresh = true; }\n    // palette: re-bake only when a palette array changes identity (project state is immutable)\n    if (!this.optimizations) {\n      const rows = [0, 1, 2, 3].map((i) => inp.layers[i]?.palette ?? look.palette), key = JSON.stringify(rows);\n      if (key !== this.palKey) { this.palKey = key; gl.bindTexture(gl.TEXTURE_2D, this.palTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 4, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes(rows)); }\n    } else {\n      const p0 = inp.layers[0]?.palette ?? look.palette, p1 = inp.layers[1]?.palette ?? look.palette, p2 = inp.layers[2]?.palette ?? look.palette, p3 = inp.layers[3]?.palette ?? look.palette, pr = this.pal;\n      if (p0 !== pr[0] || p1 !== pr[1] || p2 !== pr[2] || p3 !== pr[3]) { this.pal = [p0, p1, p2, p3]; gl.bindTexture(gl.TEXTURE_2D, this.palTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 4, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes(this.pal)); }\n    }\n"
+   },
+   {
+    "name": "reuse layer buffer",
+    "find": "    const lay = new Float32Array(16); for (let i = 0; i < 4; i++)",
+    "replace": "    const lay = this.optimizations ? this.layBuf : new Float32Array(16); for (let i = 0; i < 4; i++)"
+   },
+   {
+    "name": "gpu timer end",
+    "find": "    this.sceneIdx = 1 - this.sceneIdx;\n    this.renderMs =",
+    "replace": "    this.sceneIdx = 1 - this.sceneIdx;\n    if (this.optimizations) this.gpuEnd();\n    this.renderMs ="
+   },
+   {
+    "name": "quality + timer methods",
+    "find": "  private fs(name: string) {",
+    "replace": "  /** Applies a resolved quality level: backing-store resolution (DPR cap \u00d7 scale) is re-derived from the last known CSS size. */\n  applyQuality(q: RenderQuality) {\n    this.resScale = q.resolutionScale; this.dprCap = q.dprCap;\n    if (this.lastCss) this.resize(this.lastCss[0], this.lastCss[1], this.lastCss[2]);\n  }\n  private gpuBegin() {\n    const tq = this.tq; if (!tq || this.tqActive || this.tqPending.length > 3) return;\n    const gl = this.gl, q = gl.createQuery(); if (!q) return;\n    gl.beginQuery(tq.TIME_ELAPSED_EXT, q); this.tqActive = q;\n  }\n  private gpuEnd() {\n    const tq = this.tq, gl = this.gl; if (!tq) return;\n    if (this.tqActive) { gl.endQuery(tq.TIME_ELAPSED_EXT); this.tqPending.push(this.tqActive); this.tqActive = null; }\n    const q = this.tqPending[0]; if (!q) return;\n    if (gl.getParameter(tq.GPU_DISJOINT_EXT)) { for (const p of this.tqPending) gl.deleteQuery(p); this.tqPending = []; return; }\n    if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) { const ms = (gl.getQueryParameter(q, gl.QUERY_RESULT) as number) / 1e6; this.gpuMs = this.gpuMs ? this.gpuMs * 0.8 + ms * 0.2 : ms; gl.deleteQuery(q); this.tqPending.shift(); }\n  }\n  private fs(name: string) {"
+   }
+  ]
+ },
+ {
+  "file": "src/studio3d/Studio3D.tsx",
+  "edits": [
+   {
+    "name": "imports",
+    "find": "import { GLRenderer, type Renderer, type RenderInput } from \"./renderer\";\nimport { createRenderer } from \"./renderer2d\";\nimport { PointerController } from \"./interaction\";\n",
+    "replace": "import type { Renderer, RenderInput } from \"./renderer\";\nimport { useRenderEngine, INITIAL_STATS, type StudioStats } from \"./render/useRenderEngine\";\nimport { EngineBar } from \"./render/EngineBar\";\nimport { RendererPanel, ParticleCountRange } from \"./render/RendererPanel\";\nimport { normalizeRenderSettings, type QualityMode, type RenderEngine, type RenderSettings } from \"./render/settings\";\nimport { Lite2DExport } from \"./export/lite2d/Lite2DExportPanel\";\n"
+   },
+   {
+    "name": "stats state",
+    "find": "  const [stats, setStats] = useState({ fps: 0, sim: 0, gpu: 0, n: 0, backend: \"\", gpuName: \"\", hdr: false, active: 1 });",
+    "replace": "  const [stats, setStats] = useState<StudioStats>(INITIAL_STATS);"
+   },
+   {
+    "name": "drop adaptive state",
+    "find": "  const [adaptive, setAdaptive] = useState(true);\n",
+    "replace": ""
+   },
+   {
+    "name": "drop adaptive ref",
+    "find": "  const adaptiveRef = useRef(adaptive); adaptiveRef.current = adaptive;\n",
+    "replace": ""
+   },
+   {
+    "name": "render settings helpers",
+    "find": "  const upd = useCallback((fn: (p: Project3D) => Project3D) => setProject((p) => fn(p)), []);\n",
+    "replace": "  const upd = useCallback((fn: (p: Project3D) => Project3D) => setProject((p) => fn(p)), []);\n  const renderSettings = normalizeRenderSettings(project.render);\n  const setRenderSettings = (next: RenderSettings) => upd((p) => ({ ...p, render: next }));\n  const setEngine = (engine: RenderEngine) => setRenderSettings({ ...renderSettings, engine });\n  const setMode = (mode: QualityMode) => setRenderSettings({ ...renderSettings, mode });\n"
+   },
+   {
+    "name": "engine lifecycle \u2192 useRenderEngine",
+    "start": "  /* engine lifecycle */\n",
+    "end": "  /* formation: debounce regeneration, morph on change */\n",
+    "replace": "  /* rendering engine: simulation + loop run once; the WebGL / Canvas 2D backend is rebuilt on a fresh <canvas> when it changes */\n  const engineState = useRenderEngine({ project, canvasRef, hostRef, simRef, camRef, rendRef, projRef, activeRef, playRef, setStats, setPlaying, setNotice });\n\n"
+   },
+   {
+    "name": "sim configure moved into the hook",
+    "find": "  useEffect(() => { simRef.current?.configure(project.sim, project.behaviors, project.deformers, q); }, [project.sim, project.behaviors, project.deformers, q]);\n",
+    "replace": ""
+   },
+   {
+    "name": "particle count control",
+    "find": "        <Range label=\"Particle count\" value={project.count} min={2000} max={q.maxCount} step={1000} onChange={(v) => upd((p) => ({ ...p, count: v }))} hint={`Capped at ${q.maxCount.toLocaleString()} by the ${project.quality} quality level.`} />\n",
+    "replace": "        <ParticleCountRange count={project.count} max={q.maxCount} onChange={(v) => upd((p) => ({ ...p, count: v }))} hint={`Capped at ${q.maxCount.toLocaleString()} by the ${project.quality} quality level.`} />\n"
+   },
+   {
+    "name": "adaptive toggle replaced",
+    "find": "        <Toggle label=\"Adaptive quality (auto-reduce on slow devices)\" value={adaptive} onChange={setAdaptive} />\n",
+    "replace": "        <p className=\"s3-hint\">Frame-rate adaptation lives in the header (Auto / Performance / Quality). It never changes the particle count.</p>\n"
+   },
+   {
+    "name": "renderer panel + look tab",
+    "find": "  const body = { presets, shape, dust: beamPanel, interact, text: textPanel, motion, look, appear, camera, timeline, export: exportPanel }[tab];",
+    "replace": "  const rendererPanel = <RendererPanel project={project} settings={renderSettings} state={engineState} onSettings={setRenderSettings} onEngine={setEngine} />;\n  const body = { presets, shape, dust: beamPanel, interact, text: textPanel, motion, look: <>{look}{rendererPanel}</>, appear, camera, timeline, export: exportPanel }[tab];"
+   },
+   {
+    "name": "lite 2d export section",
+    "find": "      <Suspense fallback={<p className=\"s3-hint\">Loading the exporter\u2026</p>}>\n        <ExportPanel project={project}",
+    "replace": "      <Lite2DExport project={project} capture={() => captureExport()} notify={setNotice} />\n      <Suspense fallback={<p className=\"s3-hint\">Loading the exporter\u2026</p>}>\n        <ExportPanel project={project}"
+   },
+   {
+    "name": "performance rows",
+    "find": "<dt>Render</dt><dd>{stats.gpu} ms</dd></dl>",
+    "replace": "<dt>Render</dt><dd>{stats.gpu} ms</dd><dt>Engine</dt><dd>{stats.engineLabel || \"\u2026\"}</dd><dt>Quality</dt><dd>{stats.tierLabel || \"\u2014\"}</dd><dt>Resolution</dt><dd>{stats.resolution || \"\u2014\"}</dd>{stats.gpuTimer > 0 && <><dt>GPU time</dt><dd>{stats.gpuTimer} ms</dd></>}<dt>Sim state</dt><dd>{stats.idle ? \"asleep (scene at rest)\" : \"running\"}</dd></dl>"
+   },
+   {
+    "name": "header engine bar",
+    "find": "<div className=\"s3-top-actions\"><button type=\"button\" className=\"s3-btn\" onClick={explode}>Burst</button></div>",
+    "replace": "<div className=\"s3-top-actions\"><EngineBar engine={engineState.engine} requested={engineState.requested} webglSupported={engineState.webglSupported} mode={renderSettings.mode} tierText={stats.tierLabel} onEngine={setEngine} onMode={setMode} /><button type=\"button\" className=\"s3-btn\" onClick={explode}>Burst</button></div>"
+   },
+   {
+    "name": "canvas key",
+    "find": "          <canvas ref={canvasRef} aria-label=\"3D particle preview\" />",
+    "replace": "          <canvas key={engineState.engine} ref={canvasRef} aria-label=\"3D particle preview\" />"
+   },
+   {
+    "name": "HUD",
+    "find": "{stats.active < 0.99 ? ` \u00b7 adaptive ${Math.round(stats.active * 100)}%` : \"\"}",
+    "replace": "{stats.tierLabel ? ` \u00b7 ${stats.engineLabel} \u00b7 ${stats.tierLabel}` : \"\"}"
+   }
+  ]
+ }
+]

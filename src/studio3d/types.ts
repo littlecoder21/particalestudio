@@ -260,4 +260,6 @@ export interface Project3D {
   interaction: InteractionSettings;
   timeline: TimelineSettings;
   quality: QualityLevel;
+  /** Renderer settings (engine, quality mode, per-engine options). Absent in projects saved before the dual engine: WebGL, Auto. */
+  render?: import("./render/settings").RenderSettings;
 }

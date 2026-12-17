@@ -31,6 +31,11 @@ const norm3 = (v: ArrayLike<number>): [number, number, number] => { const l = Ma
 
 export class Simulation {
   cap = 0; n = 0; active = 0; time = 0; tick = 0; attrVersion = 0; stepMs = 0; paused = false;
+  /** Bumps whenever pos / vel change. Renderers use it to skip re-uploading data that did not change. */
+  simVersion = 0;
+  /** True while the scene is provably at rest: nothing is simulated until something wakes it (see wake()). */
+  idle = false;
+  private sleepCheck = 0; private homeSynced = false; private deformSrc: Deformer[] | null = null; private deformList: Deformer[] = [];
   pos = new Float32Array(0); vel = new Float32Array(0); acc = new Float32Array(0); home = new Float32Array(0); homeBase = new Float32Array(0);
   nrm = new Float32Array(0); t = new Float32Array(0); size = new Float32Array(0); alpha = new Float32Array(0); phase = new Float32Array(0); weight = new Float32Array(0);
   layer = new Uint8Array(0); radius = 1;
@@ -60,12 +65,13 @@ export class Simulation {
     const n = f.n;
     this.pos.set(f.pos.subarray(0, n * 3)); this.home.set(f.pos.subarray(0, n * 3)); this.homeBase.set(f.pos.subarray(0, n * 3)); this.vel.fill(0, 0, n * 3); this.nrm.set(f.nrm.subarray(0, n * 3));
     this.t.set(f.t); this.size.set(f.size); this.alpha.set(f.alpha); this.phase.set(f.phase); this.weight.set(f.weight); this.layer.set(f.layer);
-    this.massKey = ""; this.refreshMass(); this.attrVersion++;
+    this.massKey = ""; this.refreshMass(); this.attrVersion++; this.simVersion++; this.wake();
   }
   /** Morphs the current formation into f, preserving particle identity (Morton-order matching). */
   morphTo(f: Formation, opts: MorphOptions) {
     if (this.n === 0 || opts.duration <= 0) { this.load(f); return; }
     const oldN = this.n, n = f.n;
+    this.wake();
     this.ensure(n);
     if (n > oldN) for (let i = oldN; i < n; i++) { const j = i % oldN, a = i * 3, b = j * 3; for (let c = 0; c < 3; c++) { this.pos[a + c] = this.pos[b + c]; this.vel[a + c] = this.vel[b + c]; this.homeBase[a + c] = this.homeBase[b + c]; this.home[a + c] = this.home[b + c]; this.nrm[a + c] = this.nrm[b + c]; } this.t[i] = this.t[j]; this.size[i] = this.size[j]; this.alpha[i] = this.alpha[j]; }
     this.n = n; this.active = Math.min(this.active, n) || n;
@@ -79,6 +85,7 @@ export class Simulation {
     this.morphing = true; this.morphT = 0; this.morphDur = opts.duration; this.morphEase = opts.easing; this.radius = f.radius; this.massKey = ""; this.refreshMass();
   }
   configure(sim: SimSettings, behaviors: Behavior[], deformers: Deformer[], quality: QualityProfile) {
+    if (sim !== this.settings || behaviors !== this.behaviors || deformers !== this.deformers) this.wake();
     this.settings = sim; this.behaviors = behaviors; this.deformers = deformers; this.quality = quality;
     for (const b of behaviors) if (b.type === "custom" && b.expr) for (const e of b.expr) if (!this.exprCache.has(e)) this.exprCache.set(e, compileExpression(e));
     this.refreshMass();
@@ -91,10 +98,11 @@ export class Simulation {
   }
   setActiveFraction(x: number) { this.active = Math.max(1, Math.min(this.n, Math.floor(this.n * Math.min(1, Math.max(0.05, x))))); }
   /** Snaps every particle back to its home position and stops it. */
-  reset() { this.pos.set(this.home.subarray(0, this.n * 3)); this.vel.fill(0, 0, this.n * 3); }
+  reset() { this.pos.set(this.home.subarray(0, this.n * 3)); this.vel.fill(0, 0, this.n * 3); this.simVersion++; this.wake(); }
 
   /** Instant radial velocity impulse (click burst). radius <= 0 affects everything. */
   burst(cx: number, cy: number, cz: number, radius: number, strength: number) {
+    this.wake(); this.simVersion++;
     const { pos, vel, phase } = this;
     for (let i = 0; i < this.n; i++) {
       const o = i * 3, dx = pos[o] - cx, dy = pos[o + 1] - cy, dz = pos[o + 2] - cz, d2 = dx * dx + dy * dy + dz * dz, d = Math.sqrt(d2) + 1e-6;
@@ -106,6 +114,11 @@ export class Simulation {
   /** Advances by real time using a fixed timestep accumulator. Returns the number of fixed steps taken. */
   update(realDt: number): number {
     if (this.n === 0 || this.paused) return 0;
+    if (this.idle) {
+      // Nothing can move: skip the whole step, but keep the clock running so time-based shader effects stay alive.
+      if (!this.pointerActive()) { this.time += Math.min(realDt, 0.1); this.stepMs *= 0.9; return 0; }
+      this.wake();
+    }
     this.acc_t += Math.min(realDt, 0.1);
     this.beginFrame(realDt);
     let steps = 0;
@@ -116,6 +129,7 @@ export class Simulation {
       this.acc_t -= FIXED_DT; steps++;
     }
     if (steps === MAX_STEPS) this.acc_t = 0;
+    if (steps > 0) { this.simVersion++; this.maybeSleep(); }
     if (typeof performance !== "undefined") { const ms = performance.now() - t0; this.stepMs = this.stepMs * 0.9 + ms * 0.1; }
     return steps;
   }
@@ -140,8 +154,9 @@ export class Simulation {
   }
 
   private applyDeformers() {
-    const n = this.n, hb = this.homeBase, h = this.home, t = this.time, list = this.deformers.filter((d) => d.enabled && d.amount !== 0);
-    if (!list.length) { h.set(hb.subarray(0, n * 3)); return; }
+    const n = this.n, hb = this.homeBase, h = this.home, t = this.time, list = this.enabledDeformers();
+    if (!list.length) { if (!this.homeSynced || this.morphing) { h.set(hb.subarray(0, n * 3)); this.homeSynced = !this.morphing; } return; }
+    this.homeSynced = false;
     const vol = getNoiseVolume(), nz = this.noise;
     for (let i = 0; i < n; i++) {
       const o = i * 3, w = this.weight[i];
@@ -190,6 +205,33 @@ export class Simulation {
       }
       h[o] = x; h[o + 1] = y; h[o + 2] = z;
     }
+  }
+
+  /** Wakes a sleeping simulation. Called by every method that can change what the scene does. */
+  wake() { this.idle = false; this.sleepCheck = this.tick; this.homeSynced = false; }
+  private pointerActive() { for (const p of this.pointers) if (p.active && p.tool !== "none") return true; return false; }
+  /** The enabled deformers, recomputed only when the deformer list itself is replaced (project state is immutable). */
+  private enabledDeformers(): Deformer[] {
+    if (this.deformSrc !== this.deformers) { this.deformSrc = this.deformers; this.deformList = this.deformers.filter((d) => d.enabled && d.amount !== 0); }
+    return this.deformList;
+  }
+  /** 0 = something can still move on its own; 1 = at rest once velocities are zero; 2 = at rest once every particle is home. */
+  private restMode(): 0 | 1 | 2 {
+    if (this.morphing || this.pointerActive()) return 0;
+    for (const d of this.deformers) if (d.enabled && d.amount !== 0) return 0;
+    let home = false;
+    for (const b of this.behaviors) { if (!b.enabled) continue; if (b.type === "home") home = true; else if (b.type !== "release" && b.type !== "drag") return 0; }
+    return home ? 2 : 1;
+  }
+  /** Every 20 ticks: when the scene is at rest, snap it exactly to rest and go to sleep. */
+  private maybeSleep() {
+    if (this.tick - this.sleepCheck < 20) return;
+    this.sleepCheck = this.tick;
+    const mode = this.restMode(); if (!mode) return;
+    const { pos, vel, home } = this, m = this.active * 3;
+    for (let i = 0; i < m; i++) { const d = mode === 2 ? pos[i] - home[i] : 0, v = vel[i]; if (d * d > 1e-8 || v * v > 1e-8) return; }
+    if (mode === 2) pos.set(home.subarray(0, m));
+    vel.fill(0, 0, m); this.idle = true; this.simVersion++;
   }
 
   /** One fixed integration step of length dt. */

@@ -7,6 +7,7 @@ import { PALETTE_PRESETS } from "./palette";
 import { defaultParams, getGenerator, isGeneratorId, normalizeParams } from "./generators/index";
 import { applyBeamExtras, makeLightBeam } from "./lightBeams";
 import { normalizeAppearance3D } from "./appearance/types";
+import { MIN_PARTICLES, cloneRenderSettings, defaultRenderSettings, normalizeRenderSettings } from "./render/settings";
 
 export const DEFAULT_LOOK: Look = {
   palette: PALETTE_PRESETS[0].stops.map((s) => ({ ...s })), size: 0.0075, sizeVariation: 0.35, sizeAttenuation: true, opacity: 0.85, emission: 1.1, shape: "soft", softness: 0.8, blend: "additive",
@@ -34,6 +35,7 @@ export function projectFromGenerator(id: GeneratorId, prev?: Project3D): Project
     interaction: prev ? { ...prev.interaction } : { ...DEFAULT_INTERACTION },
     timeline: prev ? { ...prev.timeline, steps: prev.timeline.steps.map((s) => ({ ...s })) } : { ...DEFAULT_TIMELINE, steps: defaultSteps(["sphere", "torus", "galaxy", "knot"]) },
     quality: prev?.quality ?? "high",
+    render: prev?.render ? cloneRenderSettings(prev.render) : defaultRenderSettings(),
   };
 }
 export const defaultProject = () => projectFromGenerator("sphere");
@@ -126,7 +128,7 @@ export function migrateProject(raw: unknown): MigrationResult {
   });
   const steps = (Array.isArray(tl.steps) ? tl.steps : []).filter(isObj).filter((x) => isGeneratorId(x.generator)).slice(0, 12).map((x) => ({ id: typeof x.id === "string" ? x.id : newId("s"), generator: x.generator as GeneratorId, hold: n(x.hold, 3, 0.2, 60) }));
   const project: Project3D = {
-    version: SCHEMA_VERSION, name: typeof raw.name === "string" ? raw.name.slice(0, 60) : "Imported project", count: Math.round(n(raw.count, base.count, 1000, 400000)), layers,
+    version: SCHEMA_VERSION, name: typeof raw.name === "string" ? raw.name.slice(0, 60) : "Imported project", count: Math.round(n(raw.count, base.count, MIN_PARTICLES, 400000)), layers,
     beams: (Array.isArray(raw.beams) ? raw.beams : []).slice(0, MAX_LIGHT_BEAMS).map(parseBeam).filter((beam): beam is LightBeam => beam !== null),
     activeLayer: layers.some((l) => l.id === raw.activeLayer) ? (raw.activeLayer as string) : layers[0].id, look: look(raw.look, DEFAULT_LOOK), behaviors, deformers,
     sim: { substeps: Math.round(n(simR.substeps, 1, 1, 4)), damping: n(simR.damping, 1, 0, 10), maxSpeed: n(simR.maxSpeed, 40, 1, 200), massVariation: n(simR.massVariation, 0, 0, 1), massInfluence: n(simR.massInfluence, 0, 0, 1) },
@@ -134,6 +136,7 @@ export function migrateProject(raw: unknown): MigrationResult {
     interaction: { tool: s(ir.tool, ["none", "attract", "repel", "swirl", "vortex", "push", "pull", "stir", "scatter", "gather", "distort"] as const, "swirl"), radius: n(ir.radius, 0.35, 0.05, 2), strength: n(ir.strength, 1, 0, 5), dragMode: s(ir.dragMode, ["orbit", "force"] as const, "orbit"), clickAction: s(ir.clickAction, ["burst", "none"] as const, "burst") },
     timeline: { steps: steps.length ? steps : DEFAULT_TIMELINE.steps, mode: s(tl.mode, ["once", "loop", "pingpong"] as const, "loop"), morph: n(tl.morph, 2.4, 0.2, 20), easing: s(tl.easing, EASING_NAMES as readonly EasingName[], "easeInOut") },
     quality: q,
+    render: normalizeRenderSettings(raw.render),
   };
   return { project, warnings, fromVersion };
 }
