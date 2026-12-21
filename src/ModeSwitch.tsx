@@ -1,11 +1,11 @@
-export type StudioMode = "particles" | "shaders" | "designer" | "3d";
+export type StudioMode = "particles" | "shaders" | "designer" | "3d" | "image";
 
 interface ModeSwitchProps {
   mode: StudioMode;
   onChange: (mode: StudioMode) => void;
 }
 
-/** Segmented control that flips between the Particle studio, Shader studio, Designer and 3D studio. */
+/** Segmented control that flips between the Particle studio, 3D studio, Image studio, Shader studio and Designer. */
 export default function ModeSwitch({ mode, onChange }: ModeSwitchProps) {
   return (
     <div className="mode-switch" role="tablist" aria-label="Studio mode">
@@ -28,6 +28,16 @@ export default function ModeSwitch({ mode, onChange }: ModeSwitchProps) {
       >
         <span aria-hidden="true">◉</span>
         <b>3D</b>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === "image"}
+        className={mode === "image" ? "active" : ""}
+        onClick={() => onChange("image")}
+      >
+        <span aria-hidden="true">▣</span>
+        <b>Image</b>
       </button>
       <button
         type="button"

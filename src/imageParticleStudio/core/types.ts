@@ -1,0 +1,449 @@
+/**
+ * Image Particle Studio — project model.
+ *
+ * Everything here is plain JSON (no classes, no typed arrays) so a project can be saved, diffed, undone and
+ * exported verbatim. Particle buffers, GPU state and UI state live elsewhere and are never part of the project.
+ */
+import type { EasingName } from "../animation/easing";
+
+export type Vec3 = [number, number, number];
+export type StudioMode = "2d" | "3d";
+export type QualityPreset = "low" | "medium" | "high" | "ultra" | "custom";
+
+/* ───────────────────────────── assets ───────────────────────────── */
+
+export type AssetKind = "image" | "text" | "shape";
+export type ShapeKind = "circle" | "ring" | "heart" | "star" | "spiral" | "grid" | "triangle" | "burst";
+
+export interface AssetSpec {
+  text?: { value: string; font: string; weight: number };
+  shape?: { kind: ShapeKind };
+}
+
+/** A source bitmap. The data URL is the analysis-resolution bitmap, so the editor and every export sample identical pixels. */
+export interface ImageAsset {
+  id: string;
+  name: string;
+  kind: AssetKind;
+  width: number;
+  height: number;
+  /** JPEG (opaque photos) or PNG (anything with transparency) data URL. */
+  dataUrl: string;
+  /** Optional imported depth map (grayscale, white = near). */
+  depthUrl?: string;
+  spec?: AssetSpec;
+}
+
+/* ───────────────────────────── sampling ───────────────────────────── */
+
+export const PLACEMENTS = ["uniform", "random", "poisson", "organic"] as const;
+export type Placement = (typeof PLACEMENTS)[number];
+export const IMPORTANCE_SOURCES = ["adaptive", "edge", "brightness", "color", "detail"] as const;
+export type ImportanceSource = (typeof IMPORTANCE_SOURCES)[number];
+
+export type BackgroundMode = "none" | "alpha" | "border" | "dark" | "light";
+
+export interface SamplingConfig {
+  /** Target number of particles for this layer. */
+  count: number;
+  /** Longest side, in pixels, of the bitmap that is analysed (more = finer detail, slower). */
+  resolution: number;
+  seed: number;
+  /** Relative weight of each placement strategy; they are mixed in proportion. */
+  placement: Record<Placement, number>;
+  /** Relative weight of each importance source; they are summed into one density map. */
+  importance: Record<ImportanceSource, number> & { base: number };
+  /** Poisson-disk spacing multiplier (1 = automatic). */
+  spacing: number;
+  edgeDensity: number;
+  detailPreservation: number;
+  /** Gamma on the final density map (1 = linear). */
+  densityDistribution: number;
+  /** Sub-pixel jitter and organic irregularity, 0..1. */
+  randomness: number;
+  /** 1 = particle keeps the exact source colour, 0 = luminance only. */
+  colorPreservation: number;
+  brightnessSensitivity: number;
+  contrastSensitivity: number;
+  invertBrightness: boolean;
+  minSize: number;
+  maxSize: number;
+  background: { mode: BackgroundMode; threshold: number; feather: number };
+  alphaThreshold: number;
+  /** Number of colour regions used for particle groups. */
+  regions: number;
+}
+
+/* ───────────────────────────── depth ───────────────────────────── */
+
+export const DEPTH_METHODS = ["flat", "depthmap", "brightness", "color", "noise", "auto", "volume"] as const;
+export type DepthMethod = (typeof DEPTH_METHODS)[number];
+
+export interface DepthConfig {
+  method: DepthMethod;
+  /** Live (GPU) controls. */
+  strength: number;
+  invert: boolean;
+  offset: number;
+  rangeMin: number;
+  rangeMax: number;
+  thickness: number;
+  falloff: number;
+  distortion: number;
+  /** Baked into the depth map when the layer is sampled. */
+  smoothing: number;
+  noise: number;
+  noiseScale: number;
+  /** Depth map resolution as a fraction of the analysis resolution. */
+  resolution: number;
+}
+
+/* ───────────────────────────── appearance ───────────────────────────── */
+
+export const SHAPES = ["circle", "dust", "point", "square", "rect", "diamond", "cross", "star", "custom", "procedural"] as const;
+export type ParticleShape = (typeof SHAPES)[number];
+export const COLOR_MODES = ["original", "mono", "palette", "gradient", "random", "brightness", "depth", "position", "quantize"] as const;
+export type ColorMode = (typeof COLOR_MODES)[number];
+export type BlendMode = "alpha" | "additive";
+
+export interface Appearance {
+  shape: ParticleShape;
+  /** Data URL of a user supplied glyph, used when shape = "custom". */
+  customShapeUrl: string;
+  size: number;
+  sizeVariation: number;
+  minPx: number;
+  maxPx: number;
+  aspect: number;
+  rotation: number;
+  spin: number;
+  opacity: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  hueShift: number;
+  colorMode: ColorMode;
+  palette: string[];
+  mono: string;
+  colorVariation: number;
+  quantizeLevels: number;
+  colorBlend: number;
+  glow: number;
+  glowRadius: number;
+  softness: number;
+  sharpness: number;
+  blend: BlendMode;
+  motionBlur: number;
+  /** Animated colour: cycles hue / palette phase. */
+  colorAnimSpeed: number;
+  colorAnimAmount: number;
+}
+
+/** Small, independent particle motion layered over a fully formed image. */
+export interface MicroMotion {
+  amount: number;
+  speed: number;
+  scale: number;
+  floating: number;
+  oscillation: number;
+  drift: number;
+  random: number;
+  noise: number;
+  depthMovement: number;
+  breathing: number;
+}
+
+/* ───────────────────────────── formation ───────────────────────────── */
+
+export const FORMATION_MODES = ["assemble", "spiral", "flow", "converge", "explode", "expand", "compress", "directional", "dissolve"] as const;
+export type FormationMode = (typeof FORMATION_MODES)[number];
+export const STAGGER_BY = ["random", "x", "y", "radial", "luma", "depth", "group", "edge"] as const;
+export type StaggerBy = (typeof STAGGER_BY)[number];
+export const SCATTER_SHAPES = ["sphere", "box", "plane", "disc", "shell"] as const;
+export type ScatterShape = (typeof SCATTER_SHAPES)[number];
+
+export interface Formation {
+  mode: FormationMode;
+  /** 0 = fully dispersed, 1 = image fully formed. Animatable. */
+  progress: number;
+  easing: EasingName;
+  stagger: number;
+  staggerBy: StaggerBy;
+  /** Distance particles travel from the formed image. */
+  strength: number;
+  randomness: number;
+  direction: Vec3;
+  turns: number;
+  start: Vec3;
+  scatterShape: ScatterShape;
+  groupCount: number;
+  /** Fade particles out while they are dispersed (dissolve). */
+  fade: number;
+  /** Spring that pulls particles to their target; lower = more floaty. */
+  stiffness: number;
+  damping: number;
+}
+
+/* ───────────────────────────── deformation ───────────────────────────── */
+
+export const DEFORMER_TYPES = [
+  "waveH", "waveV", "waveCircular", "radial", "ripple", "twist", "pinch", "expand", "compress", "bend", "curve",
+  "noise", "turbulence", "directional", "local", "flow",
+  "xyz", "wave3d", "twist3d", "bend3d", "fold", "expand3d", "compress3d", "radial3d", "spherical", "vortex", "noise3d", "volumetric", "force3d", "multipoint",
+] as const;
+export type DeformerType = (typeof DEFORMER_TYPES)[number];
+
+export interface Deformer {
+  id: string;
+  type: DeformerType;
+  enabled: boolean;
+  strength: number;
+  frequency: number;
+  amplitude: number;
+  speed: number;
+  direction: Vec3;
+  radius: number;
+  falloff: number;
+  offset: Vec3;
+  phase: number;
+  scale: number;
+  distortion: number;
+  iterations: number;
+}
+
+/* ───────────────────────────── physics ───────────────────────────── */
+
+export const FORCE_TYPES = [
+  "gravity", "wind", "attraction", "repulsion", "magnetic", "vortex", "directional", "turbulence", "noise", "radial", "explosive", "flow",
+  "floor", "sphere",
+] as const;
+export type ForceType = (typeof FORCE_TYPES)[number];
+
+export interface ForceField {
+  id: string;
+  type: ForceType;
+  enabled: boolean;
+  position: Vec3;
+  direction: Vec3;
+  radius: number;
+  strength: number;
+  falloff: number;
+  speed: number;
+  influence: number;
+  /** Animation of the field itself. */
+  animAmount: number;
+  animSpeed: number;
+  animPhase: number;
+  scale: number;
+}
+
+export interface PhysicsConfig {
+  enabled: boolean;
+  drag: number;
+  friction: number;
+  damping: number;
+  maxSpeed: number;
+  restitution: number;
+  substeps: number;
+}
+
+export const INTERACTION_MODES = ["attract", "repel", "push", "pull", "scatter", "swirl", "magnetic", "ripple", "distort", "explode", "reconstruct", "local"] as const;
+export type InteractionMode = (typeof INTERACTION_MODES)[number];
+
+export interface InteractionConfig {
+  enabled: boolean;
+  mode: InteractionMode;
+  radius: number;
+  strength: number;
+  falloff: number;
+  speed: number;
+  influence: number;
+  /** Multiplies the formation spring after the pointer leaves, so the image recovers faster. */
+  recovery: number;
+  maxPointers: number;
+  /** A tap/click fires a one-shot burst. */
+  burst: boolean;
+}
+
+/* ───────────────────────────── scene ───────────────────────────── */
+
+export interface CameraConfig {
+  projection: "perspective" | "orthographic";
+  fov: number;
+  distance: number;
+  yaw: number;
+  pitch: number;
+  target: Vec3;
+  near: number;
+  far: number;
+  autoRotate: number;
+}
+
+export interface LightConfig {
+  enabled: boolean;
+  ambient: number;
+  intensity: number;
+  color: string;
+  azimuth: number;
+  elevation: number;
+  specular: number;
+  rim: number;
+  /** How strongly lighting modulates particle colour and brightness. */
+  influence: number;
+}
+
+export interface DispersionConfig {
+  amount: number;
+  /** Direction of the dispersion in the image plane, radians. */
+  angle: number;
+  spread: number;
+  /** Fraction of the image (along the dispersion axis) that stays intact. */
+  start: number;
+  edgeBias: number;
+  noise: number;
+  fade: number;
+  distance: number;
+}
+
+export interface EnvironmentConfig {
+  ambientCount: number;
+  ambientSize: number;
+  ambientOpacity: number;
+  ambientSpread: number;
+  ambientDrift: number;
+  backgroundCount: number;
+  backgroundOpacity: number;
+  streamCount: number;
+  streamSpeed: number;
+  streamAngle: number;
+  streamLength: number;
+  dispersion: DispersionConfig;
+  movementIntensity: number;
+  haze: number;
+  hazeColor: string;
+  grain: number;
+  fog: number;
+  fogColor: string;
+  scattering: number;
+  bloom: number;
+  bloomThreshold: number;
+  bloomRadius: number;
+  blur: number;
+  trails: number;
+  vignette: number;
+}
+
+export interface BackgroundConfig {
+  mode: "solid" | "gradient" | "transparent";
+  color: string;
+  color2: string;
+}
+
+export interface RenderConfig {
+  quality: QualityPreset;
+  particleCap: number;
+  renderScale: number;
+  adaptive: boolean;
+  targetFps: number;
+  postFx: boolean;
+}
+
+/* ───────────────────────────── animation ───────────────────────────── */
+
+export interface Keyframe { t: number; v: number; ease: EasingName }
+export interface Track { id: string; path: string; enabled: boolean; keys: Keyframe[] }
+export type LoopMode = "none" | "loop" | "pingpong";
+export type BlendKind = "override" | "additive";
+
+export interface AnimLayer {
+  id: string;
+  name: string;
+  enabled: boolean;
+  weight: number;
+  blend: BlendKind;
+  /** Seconds the layer waits before it starts. */
+  delay: number;
+  speed: number;
+  loop: LoopMode;
+  /** Number of extra repeats when loop = "loop"/"pingpong" (0 = endless). */
+  repeat: number;
+  reverse: boolean;
+  duration: number;
+  tracks: Track[];
+}
+
+export const TRIGGER_EVENTS = ["load", "pointerdown", "pointerup", "pointerenter", "pointerleave"] as const;
+export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
+export const TRIGGER_ACTIONS = ["play", "pause", "toggle", "restart", "reverse", "playLayer", "stopLayer"] as const;
+export type TriggerAction = (typeof TRIGGER_ACTIONS)[number];
+export interface Trigger { id: string; event: TriggerEvent; action: TriggerAction; layerId: string }
+
+export interface TimelineConfig {
+  duration: number;
+  speed: number;
+  loop: LoopMode;
+  autoplay: boolean;
+  layers: AnimLayer[];
+  triggers: Trigger[];
+}
+
+/* ───────────────────────────── morph ───────────────────────────── */
+
+export const MORPH_MAPPINGS = ["nearest", "spatial", "color", "feature", "random"] as const;
+export type MorphMapping = (typeof MORPH_MAPPINGS)[number];
+export const MORPH_PATHS = ["direct", "arc", "swirl", "burst"] as const;
+export type MorphPath = (typeof MORPH_PATHS)[number];
+
+export interface MorphConfig {
+  mapping: MorphMapping;
+  path: MorphPath;
+  /** 0..assets-1; the fractional part blends between neighbouring assets. Animatable. */
+  position: number;
+  artistic: number;
+  colorFollow: number;
+}
+
+/* ───────────────────────────── layers & project ───────────────────────────── */
+
+export interface LayerTransform { x: number; y: number; z: number; scale: number; rotation: number; flipX: boolean; flipY: boolean }
+
+export interface Layer {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  opacity: number;
+  group: string;
+  /** Asset ids. More than one makes a morph chain on this layer. */
+  assets: string[];
+  transform: LayerTransform;
+  sampling: SamplingConfig;
+  depth: DepthConfig;
+  appearance: Appearance;
+  motion: MicroMotion;
+  formation: Formation;
+  deformers: Deformer[];
+  morph: MorphConfig;
+}
+
+export interface ImageProject {
+  version: 1;
+  name: string;
+  mode: StudioMode;
+  assets: ImageAsset[];
+  layers: Layer[];
+  activeLayer: string;
+  forces: ForceField[];
+  physics: PhysicsConfig;
+  interaction: InteractionConfig;
+  camera: CameraConfig;
+  light: LightConfig;
+  environment: EnvironmentConfig;
+  background: BackgroundConfig;
+  render: RenderConfig;
+  timeline: TimelineConfig;
+}
+
+/** The part of a layer that, when changed, forces the image to be sampled again. */
+export const samplingDependencies = (layer: Layer, assetKeys: (id: string) => string): string =>
+  JSON.stringify([layer.assets.map(assetKeys), layer.sampling, layer.depth.method, layer.depth.smoothing, layer.depth.noise, layer.depth.noiseScale, layer.depth.resolution]);

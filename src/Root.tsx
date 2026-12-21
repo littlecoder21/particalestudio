@@ -9,13 +9,15 @@ const ShaderStudio = lazy(() => import("./shader/ShaderStudio"));
 const ShapeDesigner = lazy(() => import("./designer/ShapeDesigner"));
 // The 3D studio (WebGL2 particle engine + 20 shape presets) is also its own lazy chunk.
 const Studio3D = lazy(() => import("./studio3d/Studio3D"));
+// The Image Particle Studio (photo → dense particle reconstruction) is its own lazy chunk too.
+const ImageParticleStudio = lazy(() => import("./imageParticleStudio/ui/ImageParticleStudio"));
 
 const MODE_KEY = "particle-studio-mode";
 
 function readMode(): StudioMode {
   try {
     const saved = localStorage.getItem(MODE_KEY);
-    return saved === "shaders" || saved === "designer" || saved === "3d" ? saved : "particles";
+    return saved === "shaders" || saved === "designer" || saved === "3d" || saved === "image" ? saved : "particles";
   } catch {
     return "particles";
   }
@@ -30,6 +32,7 @@ export default function Root() {
   const [mode, setMode] = useState<StudioMode>(readMode);
   const [shadersOpened, setShadersOpened] = useState(mode === "shaders");
   const [studio3dOpened, setStudio3dOpened] = useState(mode === "3d");
+  const [imageOpened, setImageOpened] = useState(mode === "image");
   const [switchHost, setSwitchHost] = useState<HTMLElement | null>(null);
   const [designerRequest, setDesignerRequest] = useState<{ id: number; document: GeometryDocument } | null>(null);
 
@@ -41,6 +44,7 @@ export default function Root() {
     }
     if (mode === "shaders") setShadersOpened(true);
     if (mode === "3d") setStudio3dOpened(true);
+    if (mode === "image") setImageOpened(true);
     // Make the particle canvas re-measure after being hidden.
     if (mode === "particles") window.dispatchEvent(new Event("resize"));
   }, [mode]);
@@ -78,6 +82,13 @@ export default function Root() {
         <div className="mode-pane" hidden={mode !== "3d"}>
           <Suspense fallback={<div className="studio shader-loading">Loading 3D studio…</div>}>
             <Studio3D active={mode === "3d"} modeSwitch={<ModeSwitch mode={mode} onChange={setMode} />} />
+          </Suspense>
+        </div>
+      )}
+      {imageOpened && (
+        <div className="mode-pane" hidden={mode !== "image"}>
+          <Suspense fallback={<div className="studio shader-loading">Loading Image Particle Studio…</div>}>
+            <ImageParticleStudio active={mode === "image"} modeSwitch={<ModeSwitch mode={mode} onChange={setMode} />} />
           </Suspense>
         </div>
       )}

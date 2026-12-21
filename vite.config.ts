@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { build } from "esbuild";
 import { buildEngineBundles } from "./tools/engineBundles";
+import { buildImageStudioRuntime } from "./tools/imageStudioRuntime";
 
 const studio3dExportRuntime = {
   name: "studio3d-export-runtime",
@@ -39,6 +40,21 @@ const studio3dEngineBundles = {
   },
 };
 
+/**
+ * The Image Particle Studio player (sampling + WebGL2 engine + timeline) as one minified script, embedded into every
+ * standalone export. Built by tools/imageStudioRuntime.ts, the same function the tests call.
+ */
+const imageStudioRuntime = {
+  name: "image-studio-runtime",
+  resolveId(source: string) {
+    return source === "virtual:image-studio-runtime" ? "\0image-studio-runtime" : null;
+  },
+  async load(id: string) {
+    if (id !== "\0image-studio-runtime") return null;
+    return `export default ${JSON.stringify(await buildImageStudioRuntime())};`;
+  },
+};
+
 export default defineConfig({
-  plugins: [studio3dExportRuntime, studio3dEngineBundles, react()],
+  plugins: [studio3dExportRuntime, studio3dEngineBundles, imageStudioRuntime, react()],
 });
