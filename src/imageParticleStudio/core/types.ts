@@ -390,7 +390,7 @@ export interface TimelineConfig {
 /* ───────────────────────────── emitter ───────────────────────────── */
 
 /** How emission is timed: a steady stream, periodic bursts, a front that sweeps across the image, or rings that expand from its centre. */
-export const EMIT_STYLES = ["stream", "burst", "sweep", "ripple"] as const;
+export const EMIT_STYLES = ["stream", "burst", "sweep", "ripple", "peel"] as const;
 export type EmitStyle = (typeof EMIT_STYLES)[number];
 /** Where particles head: one direction (angle), away from the image centre, or along the outward normal of the silhouette. */
 export const EMIT_DIRECTIONS = ["angle", "radial", "edges"] as const;

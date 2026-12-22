@@ -145,13 +145,16 @@ export function buildEmitterPool(buffer: ParticleBuffer, emitter: Emitter, seed:
   const M = clampEmitterCount(emitter.count);
   const field = buildNormalField(buffer);
   const dir: [number, number] | null = emitter.direction === "angle" ? [Math.cos(emitter.angle), Math.sin(emitter.angle)] : null;
+  const facingStrength = emitter.style === "peel" ? 1 : emitter.facing;
+  const sourceEmitter = facingStrength === emitter.facing ? emitter : { ...emitter, facing: facingStrength };
   const cum = new Float64Array(n);
   const nrm: [number, number] = [0, 0];
   let total = 0;
-  const needNormal = dir !== null && emitter.facing > 0.001;
+  const needNormal = dir !== null && facingStrength > 0.001;
   for (let i = 0; i < n; i++) {
     if (needNormal) field.at(buffer.x[i], buffer.y[i], nrm);
-    total += sourceWeight(buffer, i, emitter, nrm, needNormal ? dir : null);
+    const weight = needNormal ? sourceWeight(buffer, i, sourceEmitter, nrm, dir) : sourceWeight(buffer, i, emitter, nrm, null);
+    total += weight;
     cum[i] = total;
   }
   if (!(total > 0)) {

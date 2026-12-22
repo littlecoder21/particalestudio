@@ -405,6 +405,13 @@ void main() {
     float L = max(0.2, abs(aspect * d2.x) + abs(d2.y)) * uXf.w;
     float f = clamp(dot(H.xy - uXf.xy, d2) / L * 0.5 + 0.5, 0.0, 1.0);
     ph = (f * E1.x + aR.x * 0.05) * period;
+  } else if (style == 4) {
+    vec2 d2 = E3.xy;
+    float dl = length(d2);
+    d2 = dl > 1e-4 ? d2 / dl : vec2(1.0, 0.0);
+    float L = max(0.2, abs(aspect * d2.x) + abs(d2.y)) * uXf.w;
+    float f = clamp(dot(H.xy - uXf.xy, d2) / L * 0.5 + 0.5, 0.0, 1.0);
+    ph = ((1.0 - f) * E1.x + aR.x * 0.05) * period;
   } else {
     float R = length(vec2(aspect, 1.0)) * uXf.w;
     float f = clamp(length(H.xy - uXf.xy) / R, 0.0, 1.0);

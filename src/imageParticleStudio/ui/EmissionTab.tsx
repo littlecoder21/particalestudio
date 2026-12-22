@@ -21,6 +21,7 @@ const STYLE_INFO: Record<EmitStyle, { label: string; hint: string }> = {
   burst: { label: "Burst", hint: "Pulses: a puff of particles is released every cycle." },
   sweep: { label: "Sweep", hint: "A wave of emission travels across the image along the direction angle." },
   ripple: { label: "Ripple", hint: "Rings of emission spread from the centre of the image outwards." },
+  peel: { label: "Peel", hint: "A directional front lifts particles from the facing edge and peels inward, like wind or dispersion." },
 };
 
 /** Quick starts: complete emitter set-ups (the same ones the Emission presets use, reduced to the emitter). */

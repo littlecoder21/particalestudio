@@ -72,6 +72,10 @@ export const BUILTIN_PRESETS: Preset[] = [
     sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: DARK, environment: { bloom: 0.45, bloomThreshold: 0.5, vignette: 0.4 },
     emitter: emit({ style: "sweep", direction: "edges", angle: 0, spread: 0.45, period: 4.5, wave: 0.55, life: 2.4, lifeVariation: 0.2, reach: 0.7, count: 80_000, source: "all", drag: 1, turbulence: 0.2, tint: "#6ee7ff", tintAmount: 0.55, blend: "additive", opacity: 0.6, size: 0.85, sizeEnd: 0.2, delay: 0.6, ramp: 0.2 }),
   }),
+  make("directional-peel", "Directional Peel", "Emission", "A directional front lifts dust from the facing edge and peels progressively into the picture.", ["#ffc78a", "#17233b"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: NIGHT, environment: { bloom: 0.35, bloomThreshold: 0.5, vignette: 0.35 },
+    emitter: emit({ style: "peel", direction: "angle", angle: 0, spread: 0.38, period: 4.8, wave: 0.65, life: 3.1, lifeVariation: 0.25, reach: 1.35, count: 100_000, source: "edge", facing: 0.8, drag: 1.1, turbulence: 0.45, turbulenceScale: 1.8, size: 1, sizeEnd: 0.28, tint: "#ffc78a", tintAmount: 0.35, opacity: 0.88, delay: 0.5, ramp: 1.8 }),
+  }),
   make("fountain", "Fountain", "Emission", "Dust shoots up from the picture and falls back under gravity.", ["#ffe29a", "#1d2a40"], {
     sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: NIGHT, environment: { vignette: 0.35 },
     emitter: emit({ style: "stream", direction: "angle", angle: UP, spread: 0.35, reach: 1.9, life: 2.8, lifeVariation: 0.3, count: 90_000, source: "bright", facing: 0.4, drag: 0.2, gravity: 1.3, wind: [0.05, 0, 0], turbulence: 0.15, size: 0.95, sizeEnd: 0.3, ramp: 2.8 }),

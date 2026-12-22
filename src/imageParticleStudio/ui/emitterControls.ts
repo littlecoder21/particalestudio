@@ -15,11 +15,11 @@ export function emitterControls(e: Emitter, is3d: boolean): Set<string> {
     "size", "sizeStart", "sizeEnd", "sizeVariation", "opacity", "fadeIn", "fadeOut", "streak", "twinkle", "tintAmount", "blend",
   ]);
   if (e.style !== "stream") k.add("period");
-  if (e.style === "sweep" || e.style === "ripple") k.add("wave");
+  if (e.style === "sweep" || e.style === "ripple" || e.style === "peel") k.add("wave");
   if (!e.prewarm) { k.add("delay"); k.add("ramp"); }
   if (e.direction === "angle") k.add("facing");
   // The sweep front travels along the angle even when the particles themselves fly radially or along the outline.
-  if (e.direction === "angle" || e.style === "sweep") k.add("angle");
+  if (e.direction === "angle" || e.style === "sweep" || e.style === "peel") k.add("angle");
   if (is3d && e.direction === "angle") k.add("elevation");
   if (is3d) k.add("wind.2");
   if (e.turbulence > 0.001) k.add("turbulenceScale");

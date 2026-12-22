@@ -59,7 +59,8 @@ export function wrapAngle(a: number): number {
  * a pure look parameter (reach, size, wind, ...) never rebuilds it.
  */
 export function emitterSourceKey(e: Emitter): string {
-  const facing = e.direction === "angle" && e.facing > 0.001 ? `${e.facing.toFixed(2)}@${wrapAngle(e.angle).toFixed(2)}` : "-";
+  const peel = e.style === "peel";
+  const facing = e.direction === "angle" && (peel || e.facing > 0.001) ? `${(peel ? 1 : e.facing).toFixed(2)}@${wrapAngle(e.angle).toFixed(2)}@${peel ? "peel" : "face"}` : "-";
   return [e.count, e.source, facing].join("|");
 }
 
