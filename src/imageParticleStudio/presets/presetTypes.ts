@@ -1,12 +1,12 @@
 import type {
-  Appearance, BackgroundConfig, CameraConfig, DepthConfig, Deformer, EnvironmentConfig, ForceField, Formation, InteractionConfig, LightConfig,
+  Appearance, BackgroundConfig, CameraConfig, DepthConfig, Deformer, Emitter, EnvironmentConfig, ForceField, Formation, InteractionConfig, LightConfig,
   MicroMotion, MorphConfig, PhysicsConfig, RenderConfig, SamplingConfig, StudioMode,
 } from "../core/types";
 import type { EasingName } from "../animation/easing";
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends (infer U)[] ? U[] : T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
-export type PresetCategory = "Image Reconstruction" | "Atmospheric" | "Formation" | "Disintegration" | "Deformation" | "3D" | "Interaction" | "Morph" | "Custom";
+export type PresetCategory = "Emission" | "Image Reconstruction" | "Atmospheric" | "Formation" | "Disintegration" | "Deformation" | "3D" | "Interaction" | "Morph" | "Custom";
 
 /** One keyframe of a preset animation: [time seconds, value, easing]. */
 export type PresetKey = [number, number, EasingName?];
@@ -35,6 +35,8 @@ export interface PresetPatch {
   motion?: Partial<MicroMotion>;
   formation?: Partial<Formation>;
   morph?: Partial<MorphConfig>;
+  /** The particle emitter; absent means "no emitter" (applying the preset switches the layer's emitter off). */
+  emitter?: Partial<Emitter>;
   deformers?: (Partial<Deformer> & Pick<Deformer, "type">)[];
   forces?: (Partial<ForceField> & Pick<ForceField, "type">)[];
   environment?: DeepPartial<EnvironmentConfig>;

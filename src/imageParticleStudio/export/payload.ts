@@ -6,6 +6,7 @@
  * player re-samples it with the same deterministic algorithms the editor uses, which keeps files small (a 500 000-particle
  * piece is a few hundred kB instead of tens of MB) and guarantees the result matches the editor.
  */
+import { EMITTER_MIN_COUNT } from "../core/emitter";
 import { normalizeProject } from "../core/project";
 import type { ImageProject, QualityPreset } from "../core/types";
 import { applyQuality } from "../rendering/quality";
@@ -38,7 +39,11 @@ export function prepareExportProject(project: ImageProject, options: Partial<Exp
   });
   const pruned = pruneAssets(clone);
   const scale = Math.min(1, Math.max(0.05, o.countScale));
-  for (const l of pruned.layers) l.sampling.count = Math.max(500, Math.round(l.sampling.count * scale));
+  for (const l of pruned.layers) {
+    l.sampling.count = Math.max(500, Math.round(l.sampling.count * scale));
+    // The emitted stream is a second particle population: a lighter export thins it by the same factor.
+    l.emitter.count = Math.max(EMITTER_MIN_COUNT, Math.round(l.emitter.count * scale));
+  }
   pruned.name = o.title.trim().slice(0, 120) || pruned.name;
   if (o.quality !== "project") pruned.render = applyQuality(pruned.render, o.quality);
   if (o.autoplay === "on") pruned.timeline.autoplay = true;

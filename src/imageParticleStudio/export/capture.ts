@@ -3,6 +3,7 @@
  * disturbed: still images (custom resolution, transparent), PNG sequences and WebM video. Frames advance with a fixed time step,
  * so the result is the same on every machine regardless of how fast it renders.
  */
+import { projectSettleTime } from "../core/emitter";
 import type { ImageProject } from "../core/types";
 import { StudioRuntime } from "../runtime/StudioRuntime";
 import { MainThreadSampler } from "../workers/SamplerBackend";
@@ -15,7 +16,7 @@ export interface RenderSpec {
   transparent: boolean;
   /** Timeline time to render at (stills). */
   time?: number;
-  /** Shader clock to render at, so micro-motion matches what the editor showed. */
+  /** Shader clock to render at, so micro-motion and emission match what the editor showed. Default: when the emission has built up. */
   clock?: number;
 }
 
@@ -45,7 +46,8 @@ export async function renderStill(project: ImageProject, spec: RenderSpec, warmu
   try {
     runtime.playback.seek(spec.time ?? 0);
     runtime.bake();
-    runtime.clock = spec.clock ?? 0;
+    // Without an explicit clock, stills show the emission once it has built up (the animation itself starts with a clean image).
+    runtime.clock = spec.clock ?? projectSettleTime(project);
     for (let i = 0; i < warmupFrames; i++) runtime.advance(1 / 60, { transparent: spec.transparent, fraction: 1 });
     return await pixelsToBlob(runtime.capture({ transparent: spec.transparent }));
   } finally {

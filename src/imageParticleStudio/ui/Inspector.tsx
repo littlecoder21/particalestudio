@@ -1,4 +1,5 @@
 import { AnimationTab } from "./AnimationTab";
+import { EmissionTab } from "./EmissionTab";
 import { AppearanceTab, DeformationTab, FormationTab } from "./LookTabs";
 import { CameraTab, EnvironmentTab, InteractionTab, LightingTab, PhysicsTab } from "./SceneTabs";
 import { ConversionTab, SourceTab } from "./SourceTabs";
@@ -8,6 +9,7 @@ export const TABS = [
   { id: "source", label: "Source", Body: SourceTab },
   { id: "conversion", label: "Conversion", Body: ConversionTab },
   { id: "appearance", label: "Appearance", Body: AppearanceTab },
+  { id: "emission", label: "Emission", Body: EmissionTab },
   { id: "formation", label: "Formation", Body: FormationTab },
   { id: "deformation", label: "Deformation", Body: DeformationTab },
   { id: "animation", label: "Animation", Body: AnimationTab },

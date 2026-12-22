@@ -15,11 +15,12 @@ import { fingerprint } from "../core/defaults";
 import type { OrbitCamera } from "../../studio3d/camera";
 import { Program, createContext } from "./GLUtil";
 import { PostFx } from "./PostFx";
-import { FIELD_FS, FIELD_VS, PARTICLE_FS, PARTICLE_VS, SIM_FS, SIM_VARYINGS, SIM_VS } from "./shaders";
+import { EMIT_VS, FIELD_FS, FIELD_VS, PARTICLE_FS, PARTICLE_VS, SIM_FS, SIM_VARYINGS, SIM_VS } from "./shaders";
 import { activeCount } from "./quality";
 import {
-  COLOR_MODE_ID, SHAPE_ID, createDeformerPack, createForcePack, interactionId, lightVector, packDeformers, packForces, packPalette, parseColor,
+  COLOR_MODE_ID, SHAPE_ID, createDeformerPack, createEmitterPack, createForcePack, interactionId, lightVector, packDeformers, packEmitter, packForces, packPalette, parseColor,
 } from "./uniformPacking";
+import type { EmitterPool } from "../image/EmitterSources";
 import type { PointerSnapshot } from "./uniformPacking";
 import { MAX_PALETTE } from "./shaderChunks";
 
@@ -51,7 +52,7 @@ export interface FrameStats { particles: number; layers: number; passes: number 
 
 const SIM_STRIDE_BYTES = 32;
 const STATIC_BYTES = STATIC_STRIDE * 4;
-const ATTRIBS = { aPos: 0, aR: 1, aN: 2, aCol: 3, bPos: 4, bR: 5, bN: 6, bCol: 7, sPos: 8, sVel: 9 };
+const ATTRIBS = { aPos: 0, aR: 1, aN: 2, aCol: 3, bPos: 4, bR: 5, bN: 6, bCol: 7, sPos: 8, sVel: 9, aE: 10 };
 
 interface GpuLayer {
   id: string;
@@ -67,6 +68,14 @@ interface GpuLayer {
   needsInit: boolean;
   slotBase: number;
   mean: [number, number, number];
+}
+
+/** GPU side of a layer's emitter: the launch-point pool (same static layout as the image) plus its outward normals. */
+interface GpuEmitter {
+  key: string;
+  n: number;
+  stat: WebGLBuffer; color: WebGLBuffer; extra: WebGLBuffer;
+  vao: WebGLVertexArrayObject;
 }
 
 /** Average colour of a few thousand particles, used to tint the ambient dust. */
@@ -91,8 +100,10 @@ export class ImageRenderer {
   private sim: Program;
   private draw: Program;
   private field: Program;
+  private emit: Program;
   private post: PostFx;
   private layers = new Map<string, GpuLayer>();
+  private emitters = new Map<string, GpuEmitter>();
   private shapeTextures = new Map<string, WebGLTexture>();
   private shapeLoading = new Set<string>();
   private whiteTex: WebGLTexture;
@@ -101,6 +112,7 @@ export class ImageRenderer {
   private lost = false;
   private readonly deformers = createDeformerPack();
   private readonly forces = createForcePack();
+  private readonly emitPack = createEmitterPack();
   private readonly palette = new Float32Array(MAX_PALETTE * 3);
   readonly maxPointSize: number;
   stats: FrameStats = { particles: 0, layers: 0, passes: 0 };
@@ -114,6 +126,7 @@ export class ImageRenderer {
     this.sim = new Program(gl, SIM_VS, SIM_FS, { name: "simulation", attribs: ATTRIBS, varyings: SIM_VARYINGS });
     this.draw = new Program(gl, PARTICLE_VS, PARTICLE_FS, { name: "particles", attribs: ATTRIBS });
     this.field = new Program(gl, FIELD_VS, FIELD_FS, { name: "ambient" });
+    this.emit = new Program(gl, EMIT_VS, PARTICLE_FS, { name: "emitter", attribs: ATTRIBS });
     this.post = new PostFx(gl);
     const white = gl.createTexture();
     if (!white) throw new Error("Could not allocate texture");
@@ -239,7 +252,50 @@ export class ImageRenderer {
     for (const b of [l.staticA, l.colorA, l.staticB, l.colorB, ...l.sim]) if (b) gl.deleteBuffer(b);
     for (const v of [...l.simVao, ...l.drawVao]) gl.deleteVertexArray(v);
     this.layers.delete(id);
+    this.setEmitterPool(id, null, "");
   }
+
+  /* ───────────────────────────── emitter pool ───────────────────────────── */
+
+  /** Uploads (or, with null, frees) the launch-point pool of a layer's emitter. `key` identifies what it was built from. */
+  setEmitterPool(id: string, pool: EmitterPool | null, key: string): void {
+    const gl = this.gl;
+    let g = this.emitters.get(id);
+    if (!pool || pool.count < 1) {
+      if (g) {
+        gl.deleteBuffer(g.stat); gl.deleteBuffer(g.color); gl.deleteBuffer(g.extra); gl.deleteVertexArray(g.vao);
+        this.emitters.delete(id);
+      }
+      return;
+    }
+    if (this.lost) return;
+    if (!g) {
+      const stat = gl.createBuffer(), color = gl.createBuffer(), extra = gl.createBuffer(), vao = gl.createVertexArray();
+      if (!stat || !color || !extra || !vao) throw new Error("Could not allocate emitter buffers");
+      g = { key, n: 0, stat, color, extra, vao };
+      this.emitters.set(id, g);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.stat); gl.bufferData(gl.ARRAY_BUFFER, pool.stat.subarray(0, pool.count * STATIC_STRIDE), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.color); gl.bufferData(gl.ARRAY_BUFFER, pool.color.subarray(0, pool.count * 4), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.extra); gl.bufferData(gl.ARRAY_BUFFER, pool.extra.subarray(0, pool.count * 4), gl.STATIC_DRAW);
+    gl.bindVertexArray(g.vao);
+    const f = (buf: WebGLBuffer, loc: number, offset: number) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, STATIC_BYTES, offset);
+    };
+    f(g.stat, ATTRIBS.aPos, 0); f(g.stat, ATTRIBS.aR, 16); f(g.stat, ATTRIBS.aN, 32);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.color); gl.enableVertexAttribArray(ATTRIBS.aCol); gl.vertexAttribPointer(ATTRIBS.aCol, 4, gl.UNSIGNED_BYTE, true, 4, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.extra); gl.enableVertexAttribArray(ATTRIBS.aE); gl.vertexAttribPointer(ATTRIBS.aE, 4, gl.FLOAT, false, 16, 0);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    g.n = pool.count;
+    g.key = key;
+  }
+
+  /** The key the layer's pool was built from (undefined when it has none). */
+  emitterKey(id: string): string | undefined { return this.emitters.get(id)?.key; }
+  emitterPoolSize(id: string): number { return this.emitters.get(id)?.n ?? 0; }
 
   /** Marks every layer for re-initialisation (reset after a big parameter jump or "bake"). */
   resetSimulation(): void { for (const l of this.layers.values()) { l.needsInit = true; l.active = 0; } }
@@ -454,6 +510,8 @@ export class ImageRenderer {
       if (!l || !L.visible || l.active <= 0) continue;
       this.drawLayer(l, L, P, frame, target.width, target.height, aspect);
       particles += l.active; visible++; passes++;
+      const emitted = this.drawEmitter(l, L, P, frame, target.width, target.height, aspect);
+      if (emitted > 0) { particles += emitted; passes++; }
     }
     drawFields(0, Math.round(env.ambientCount * lodField));
     drawFields(2, Math.round(env.streamCount * lodField));
@@ -476,13 +534,13 @@ export class ImageRenderer {
     return this.stats;
   }
 
-  private drawLayer(l: GpuLayer, L: Layer, P: ImageProject, frame: FrameInput, sw: number, sh: number, leadAspect: number): void {
+  /** Uniforms shared by the image particles and the emitted ones (camera, size, colour pipeline, deformers, shape). Names a program lacks are ignored. */
+  private setLookUniforms(p: Program, l: GpuLayer, L: Layer, P: ImageProject, frame: FrameInput, sw: number, sh: number, leadAspect: number): void {
     const gl = this.gl;
     const cam = frame.camera;
     const a = L.appearance, mo = L.motion, d = L.depth, t = L.transform;
     const env = P.environment, disp = env.dispersion, light = P.light;
     const m3 = P.mode === "3d";
-    const p = this.draw.use();
     p.m4("uViewProj", cam.viewProj); p.m4("uView", cam.view);
     const fw = cam.forward();
     p.f3("uViewDir", fw[0], fw[1], fw[2]);
@@ -527,9 +585,37 @@ export class ImageRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, a.shape === "custom" ? this.shapeTexture(a.customShapeUrl) : this.whiteTex);
     p.i1("uShapeTex", 0);
-    if (a.blend === "additive") gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  private drawLayer(l: GpuLayer, L: Layer, P: ImageProject, frame: FrameInput, sw: number, sh: number, leadAspect: number): void {
+    const gl = this.gl;
+    const p = this.draw.use();
+    this.setLookUniforms(p, l, L, P, frame, sw, sh, leadAspect);
+    if (L.appearance.blend === "additive") gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(l.drawVao[l.cur]);
     gl.drawArrays(gl.POINTS, 0, l.active);
+  }
+
+  /** Draws the layer's emitted particles (one draw call, no simulation) and returns how many pool points were submitted. */
+  private drawEmitter(l: GpuLayer, L: Layer, P: ImageProject, frame: FrameInput, sw: number, sh: number, leadAspect: number): number {
+    const e = L.emitter;
+    if (!e.enabled) return 0;
+    const g = this.emitters.get(L.id);
+    if (!g || g.n < 1) return 0;
+    const gl = this.gl;
+    const count = activeCount(g.n, frame.fraction);
+    const p = this.emit.use();
+    this.setLookUniforms(p, l, L, P, frame, sw, sh, leadAspect);
+    const d = L.depth, t = L.transform;
+    p.f4("uXf2", t.rotation, t.flipX ? -1 : 1, t.flipY ? -1 : 1, 0);
+    p.f4("uDepthA", d.strength, d.invert ? 1 : 0, d.offset, d.rangeMin);
+    p.f4("uDepthB", d.rangeMax, d.thickness, d.falloff, d.distortion);
+    packEmitter(e, { is3d: P.mode === "3d", formation: L.formation.progress, seed: L.sampling.seed }, this.emitPack);
+    p.v4("uEm", this.emitPack);
+    if (e.blend === "additive") gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(g.vao);
+    gl.drawArrays(gl.POINTS, 0, count);
+    return count;
   }
 
   /** Renders `frame` and returns the presented pixels (un-premultiplied RGBA, top row first). */
@@ -556,10 +642,11 @@ export class ImageRenderer {
   dispose(): void {
     const gl = this.gl;
     for (const id of [...this.layers.keys()]) this.removeLayer(id);
+    for (const id of [...this.emitters.keys()]) this.setEmitterPool(id, null, "");
     for (const t of this.shapeTextures.values()) gl.deleteTexture(t);
     gl.deleteTexture(this.whiteTex);
     this.post.dispose();
-    this.sim.dispose(); this.draw.dispose(); this.field.dispose();
+    this.sim.dispose(); this.draw.dispose(); this.field.dispose(); this.emit.dispose();
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }

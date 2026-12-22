@@ -387,6 +387,90 @@ export interface TimelineConfig {
   triggers: Trigger[];
 }
 
+/* ───────────────────────────── emitter ───────────────────────────── */
+
+/** How emission is timed: a steady stream, periodic bursts, a front that sweeps across the image, or rings that expand from its centre. */
+export const EMIT_STYLES = ["stream", "burst", "sweep", "ripple"] as const;
+export type EmitStyle = (typeof EMIT_STYLES)[number];
+/** Where particles head: one direction (angle), away from the image centre, or along the outward normal of the silhouette. */
+export const EMIT_DIRECTIONS = ["angle", "radial", "edges"] as const;
+export type EmitDirection = (typeof EMIT_DIRECTIONS)[number];
+/** Which image particles act as launch points. */
+export const EMIT_SOURCES = ["edge", "all", "bright", "dark"] as const;
+export type EmitSource = (typeof EMIT_SOURCES)[number];
+export const EMIT_BLENDS = ["layer", "additive"] as const;
+export type EmitBlend = (typeof EMIT_BLENDS)[number];
+
+/**
+ * A stateless particle emitter that leaves the formed image untouched. A fixed pool of launch points (picked from the image
+ * particles) is replayed forever by the vertex shader: every pool particle is born, flies along its path, fades and is reborn,
+ * and its position is a closed-form function of time, so there is no simulation, no CPU work per frame, and scrubbing is exact.
+ */
+export interface Emitter {
+  enabled: boolean;
+  style: EmitStyle;
+  /** Seconds a particle lives. */
+  life: number;
+  lifeVariation: number;
+  /** Seconds between emissions of the same particle (burst, sweep and ripple styles; a stream is continuous). */
+  period: number;
+  /** Share of the period the sweep / ripple front needs to cross the image. */
+  wave: number;
+  /** Seconds before the first particle is born (the image starts clean). */
+  delay: number;
+  /** Seconds over which the emission grows from nothing to its full density. */
+  ramp: number;
+  /** Start with the stream already established (ignores delay and ramp). */
+  prewarm: boolean;
+  /** Live emission level, 0..1. Animatable. */
+  intensity: number;
+  /** Number of emitted particles alive in steady state (pool size). */
+  count: number;
+  source: EmitSource;
+  /** How strongly launch points concentrate on the side that faces the direction of flight. */
+  facing: number;
+  /** Scatter of the birth position around its launch point, in world units. */
+  jitter: number;
+  direction: EmitDirection;
+  /** Direction of flight in the image plane, radians (0 = right, π/2 = up). */
+  angle: number;
+  /** Tilt out of the image plane, radians (towards the camera is positive). */
+  elevation: number;
+  /** Half-angle of the cone around the direction, radians (π = every direction). */
+  spread: number;
+  /** Fly backwards in time: particles are born far away and flow into the image. */
+  reverse: boolean;
+  /** Distance a particle covers over its life, in world units (the image is 2 tall). */
+  reach: number;
+  speedVariation: number;
+  /** > 0 decelerates (fast start, soft stop), < 0 accelerates. */
+  drag: number;
+  /** Constant drift, world units per second. */
+  wind: Vec3;
+  /** Downward acceleration (negative rises). */
+  gravity: number;
+  turbulence: number;
+  turbulenceScale: number;
+  /** Radians the stream turns around the image centre over a particle's life (a vortex). */
+  swirl: number;
+  /** Size relative to the image particles. */
+  size: number;
+  sizeStart: number;
+  sizeEnd: number;
+  sizeVariation: number;
+  opacity: number;
+  /** Fraction of life spent fading in / out. */
+  fadeIn: number;
+  fadeOut: number;
+  /** Stretch along the direction of flight. */
+  streak: number;
+  twinkle: number;
+  tint: string;
+  /** How far the colour has moved to the tint by the end of life. */
+  tintAmount: number;
+  blend: EmitBlend;
+}
+
 /* ───────────────────────────── morph ───────────────────────────── */
 
 export const MORPH_MAPPINGS = ["nearest", "spatial", "color", "feature", "random"] as const;
@@ -424,6 +508,7 @@ export interface Layer {
   formation: Formation;
   deformers: Deformer[];
   morph: MorphConfig;
+  emitter: Emitter;
 }
 
 export interface ImageProject {

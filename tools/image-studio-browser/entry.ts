@@ -3,10 +3,13 @@
  * Everything is exposed on window.T and returns plain JSON so the Node side can assert on it.
  */
 import { OrbitCamera } from "../../src/studio3d/camera";
-import { defaultProject, makeLayer } from "../../src/imageParticleStudio/core/defaults";
+import { defaultEmitter, defaultProject, makeLayer } from "../../src/imageParticleStudio/core/defaults";
 import { normalizeProject } from "../../src/imageParticleStudio/core/project";
 import { DEFORMER_TYPES, FORCE_TYPES, FORMATION_MODES, INTERACTION_MODES, SHAPES, COLOR_MODES } from "../../src/imageParticleStudio/core/types";
-import type { ImageProject, Layer } from "../../src/imageParticleStudio/core/types";
+import type { Emitter, ImageProject, Layer } from "../../src/imageParticleStudio/core/types";
+import { buildEmitterPool } from "../../src/imageParticleStudio/image/EmitterSources";
+import { emitterSettleTime, emitterSourceKey } from "../../src/imageParticleStudio/core/emitter";
+import { emitterControls } from "../../src/imageParticleStudio/ui/emitterControls";
 import { sampleImage } from "../../src/imageParticleStudio/image/ImageSampler";
 import type { RGBAImage } from "../../src/imageParticleStudio/image/ImageAnalyzer";
 import { depthToZ } from "../../src/imageParticleStudio/image/DepthEstimator";
@@ -132,6 +135,55 @@ function frameSummary(img: { width: number; height: number; data: Uint8ClampedAr
 
 function cleanup(r: Rig) { r.renderer.dispose(); r.canvas.remove(); }
 
+/* ───────────────────────────── emitter helpers ───────────────────────────── */
+
+/** Switches the layer's emitter on with `patch`, builds its launch-point pool and uploads it (what the runtime does on every source change). */
+function giveEmitter(r: Rig, patch: Partial<Emitter> = {}): Emitter {
+  r.layer.emitter = { ...defaultEmitter(), enabled: true, size: 1.8, count: 30000, ...patch };
+  const e = r.layer.emitter;
+  r.renderer.setEmitterPool(r.layer.id, buildEmitterPool(r.buffer, e, r.layer.sampling.seed), emitterSourceKey(e));
+  return e;
+}
+
+function renderAt(r: Rig, t: number, emitterOn = true, fraction = 1) {
+  r.layer.emitter.enabled = emitterOn;
+  r.time = t;
+  return r.renderer.capture({ ...frame(r, 0, false), fraction });
+}
+
+/** Where pixels differ between two frames: weighted centre and bounding box of the changed area. */
+function diffMass(a: { width: number; height: number; data: Uint8ClampedArray }, b: { data: Uint8ClampedArray }, thr = 24) {
+  let sx = 0, sy = 0, sw = 0, minX = 1e9, maxX = -1, minY = 1e9, maxY = -1, n = 0;
+  for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) {
+    const o = (y * a.width + x) * 4;
+    const d = Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
+    if (d <= thr) continue;
+    sx += x * d; sy += y * d; sw += d; n++;
+    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  return { cx: sw ? sx / sw : 0, cy: sw ? sy / sw : 0, minX, maxX, minY, maxY, n };
+}
+
+function litBox(img: { width: number; height: number; data: Uint8ClampedArray }, bg: [number, number, number] = [16, 18, 24]) {
+  let sx = 0, sy = 0, n = 0, minX = 1e9, maxX = -1, minY = 1e9, maxY = -1;
+  for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+    const o = (y * img.width + x) * 4;
+    if (Math.abs(img.data[o] - bg[0]) + Math.abs(img.data[o + 1] - bg[1]) + Math.abs(img.data[o + 2] - bg[2]) <= 30) continue;
+    sx += x; sy += y; n++;
+    if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  return { cx: n ? sx / n : 0, cy: n ? sy / n : 0, minX, maxX, minY, maxY, n };
+}
+
+/** Screen pixels per world unit at the image plane (2D camera). */
+function pixelsPerUnit(r: Rig): number {
+  r.camera.updateMatrices(r.canvas.width / r.canvas.height);
+  const a: [number, number, number] = [0, 0, 0], b: [number, number, number] = [0, 0, 0];
+  r.camera.project(0, 0, 0, a); r.camera.project(1, 0, 0, b);
+  return (b[0] - a[0]) * 0.5 * r.canvas.width;
+}
+
+
 const T = {
   info() {
     const c = document.createElement("canvas");
@@ -199,7 +251,10 @@ const T = {
   },
 
   async deformers() {
-    const r = await rig({ count: 8000, width: 200, height: 150 });
+    // Seen from a slight angle: depth-only deformers (fold, ...) change nothing in a straight-on view of a flat picture.
+    const r = await rig({ count: 8000, width: 200, height: 150, mode: "3d" });
+    r.project.camera.yaw = 0.5; r.project.camera.pitch = 0.3;
+    r.camera.apply(r.project.camera);
     settle(r, 4);
     const base = snapshot(r);
     const out: Record<string, { diff: number; lit: number; nan: number }> = {};
@@ -242,6 +297,146 @@ const T = {
     }
     r.layer.deformers = [];
     cleanup(r);
+    return out;
+  },
+
+
+  /**
+   * The emitter, end to end on the GPU: the image starts clean, the stream grows, flies where it is told to, vanishes at the end of
+   * life, and is a pure function of time (rewinding gives identical frames). Also level of detail and the strict direction bounds.
+   */
+  async emitter() {
+    const r = await rig({ count: 9000, width: 320, height: 240 });
+    const base = giveEmitter(r, { style: "stream", direction: "angle", angle: Math.PI, spread: 0.3, reach: 1.2, life: 2, lifeVariation: 0.2, delay: 0.5, ramp: 2, turbulence: 0.1, opacity: 1 });
+    const settleT = emitterSettleTime(base);
+    const clean = renderAt(r, settleT, false);
+    const out: Record<string, unknown> = {};
+    const growth: number[] = [];
+    // The clean image is the same picture at any time here (no micro-motion), so compare each emitter frame with the emitter-off frame at the same time.
+    out.atStart = diff(renderAt(r, 0, false), renderAt(r, 0));
+    out.beforeDelay = diff(renderAt(r, 0.45, false), renderAt(r, 0.45));
+    for (const t of [1.4, 2.4, 3.4, settleT]) growth.push(diff(renderAt(r, t, false), renderAt(r, t)));
+    out.growth = growth;
+    out.settleT = settleT;
+    const shot = renderAt(r, settleT);
+    out.url = toDataUrl(shot);
+    out.cleanUrl = toDataUrl(clean);
+
+    // Direction: the changed area's centre moves to the side the stream flies to.
+    const box = litBox(clean);
+    const dirs: Record<string, { dx: number; dy: number }> = {};
+    for (const [name, angle] of Object.entries({ right: 0, up: Math.PI / 2, left: Math.PI, down: (3 * Math.PI) / 2 })) {
+      giveEmitter(r, { ...base, angle, spread: 0.15, direction: "angle", facing: 0.8 });
+      const m = diffMass(clean, renderAt(r, settleT));
+      dirs[name] = { dx: m.cx - box.cx, dy: m.cy - box.cy };
+    }
+    out.dirs = dirs;
+
+    // Radial: the changed area is spread on both sides of the image centre (not pushed to one side).
+    giveEmitter(r, { ...base, direction: "radial", spread: 0.3 });
+    const radial = diffMass(clean, renderAt(r, settleT));
+    out.radial = { dx: radial.cx - box.cx, dy: radial.cy - box.cy, w: radial.maxX - radial.minX, imgW: box.maxX - box.minX };
+
+    // Vanish: a burst is gone once its particles' life is over, and the image is exactly the clean image again.
+    giveEmitter(r, { style: "burst", prewarm: true, period: 6, life: 1.5, lifeVariation: 0, direction: "radial", reach: 1, spread: 3.14 });
+    out.burst = { during: diff(clean, renderAt(r, 1.0)), gap: diff(clean, renderAt(r, 3.5)), next: diff(clean, renderAt(r, 6.9)) };
+
+    // Stateless: the same time always gives the same pixels, whatever was rendered before.
+    giveEmitter(r, base);
+    const h = (t: number) => frameSummary(renderAt(r, t)).hash;
+    const a = h(5), b = h(2), c = h(5), d = h(2.0001);
+    out.rewind = { same: a === c, differs: a !== b, near: d !== b };
+
+    // Level of detail: fewer pool particles are drawn, the stream keeps its look.
+    renderAt(r, settleT, true, 1); const full = r.renderer.stats.particles;
+    const fullImg = renderAt(r, settleT, true, 1);
+    renderAt(r, settleT, true, 0.5); const half = r.renderer.stats.particles;
+    const halfImg = renderAt(r, settleT, true, 0.5);
+    out.lod = { full, half, drift: diff(fullImg, halfImg), meanFull: stats(fullImg).mean, meanHalf: stats(halfImg).mean, pool: r.renderer.emitterPoolSize(r.layer.id) };
+
+    // Bounds: a stream that flies left with no spread/jitter/turbulence/wind never lands to the right of the image and never
+    // travels further than its reach (plus the particle size).
+    const ppu = pixelsPerUnit(r);
+    const reach = 0.5;
+    giveEmitter(r, { style: "stream", direction: "angle", angle: Math.PI, spread: 0, jitter: 0, turbulence: 0, speedVariation: 0, reach, life: 1.5, lifeVariation: 0, prewarm: true, drag: 0 });
+    const m = diffMass(clean, renderAt(r, 4.2), 18);
+    out.bounds = { overRight: m.maxX - box.maxX, overLeft: box.minX - m.minX, allowedLeft: reach * ppu, overTop: box.minY - m.minY, overBottom: m.maxY - box.maxY, ppu };
+    cleanup(r);
+    return out;
+  },
+
+  /** Colour pipeline parity: emitted dust follows the layer's colour mode, glow and size settings. */
+  async emitterLook() {
+    const r = await rig({ count: 9000, width: 320, height: 240 });
+    giveEmitter(r, { direction: "radial", prewarm: true, life: 2, reach: 1.2, spread: 3.14 });
+    const t = 3.3;
+    const out: Record<string, number> = {};
+    const plain = renderAt(r, t);
+    r.layer.appearance.colorMode = "mono"; r.layer.appearance.mono = "#00ff88"; r.layer.appearance.colorBlend = 1;
+    out.mono = diff(plain, renderAt(r, t));
+    r.layer.appearance.colorMode = "original";
+    r.layer.appearance.shape = "square";
+    out.shape = diff(plain, renderAt(r, t));
+    r.layer.appearance.shape = "circle";
+    r.layer.appearance.glow = 0.9; r.layer.appearance.glowRadius = 2;
+    out.glow = diff(plain, renderAt(r, t));
+    r.layer.appearance.glow = 0;
+    r.layer.opacity = 0.4;
+    out.opacity = diff(plain, renderAt(r, t));
+    r.layer.opacity = 1;
+    r.layer.deformers = [{ id: "d1", type: "waveH", enabled: true, strength: 0.9, frequency: 3, amplitude: 0.25, speed: 1, direction: [1, 0, 0], radius: 1.6, falloff: 1, offset: [0, 0, 0], phase: 0, scale: 1, distortion: 0, iterations: 3 }];
+    out.deformer = diff(plain, renderAt(r, t));
+    r.layer.deformers = [];
+    cleanup(r);
+    return out;
+  },
+
+  /**
+   * Which emitter controls matter. The tab (ui/emitterControls.ts) shows only the controls relevant to the current state; this renders
+   * every control changed from several base states and checks that shown ⇔ effective, so no slider is dead and none is hidden by mistake.
+   */
+  async emitterParams() {
+    // Each change moves a control to a clearly different value (and, for choices, to a different choice than the base state's).
+    const changesFor = (b: Emitter): Record<string, Partial<Emitter>> => ({
+      style: { style: b.style === "ripple" ? "stream" : "ripple" }, life: { life: b.life + 1.8 }, lifeVariation: { lifeVariation: b.lifeVariation > 0.5 ? 0 : 0.95 },
+      period: { period: b.period + 4 }, wave: { wave: b.wave > 0.4 ? 0.1 : 0.9 }, delay: { delay: b.delay + 1.4 }, ramp: { ramp: b.ramp + 3 }, prewarm: { prewarm: !b.prewarm },
+      intensity: { intensity: 0.35 }, count: { count: b.count * 2 }, source: { source: b.source === "bright" ? "dark" : "bright" }, facing: { facing: b.facing > 0.3 ? 0 : 1 },
+      direction: { direction: b.direction === "angle" ? "radial" : "angle" }, angle: { angle: b.angle + 1.3 }, elevation: { elevation: 0.9 }, spread: { spread: b.spread + 1.1 },
+      reverse: { reverse: !b.reverse }, reach: { reach: b.reach * 0.45 }, speedVariation: { speedVariation: b.speedVariation > 0.5 ? 0 : 1 }, drag: { drag: 4 },
+      "wind.0": { wind: [0.8, 0, 0] }, "wind.1": { wind: [0, 0.8, 0] }, "wind.2": { wind: [0, 0, 1.5] }, gravity: { gravity: 1.2 }, turbulence: { turbulence: 1.4 },
+      turbulenceScale: { turbulenceScale: 5 }, swirl: { swirl: 2.5 }, jitter: { jitter: 0.12 }, size: { size: b.size * 1.8 }, sizeStart: { sizeStart: 2.4 }, sizeEnd: { sizeEnd: 0 },
+      sizeVariation: { sizeVariation: 1 }, opacity: { opacity: 0.35 }, fadeIn: { fadeIn: 0.45 }, fadeOut: { fadeOut: 1 }, streak: { streak: 0.9 }, twinkle: { twinkle: 1 },
+      tintAmount: { tintAmount: b.tintAmount > 0.3 ? 0 : 0.9, tint: "#ff3300" }, tint: { tint: "#00ffaa" }, blend: { blend: "additive" },
+    });
+    const states: Record<string, { patch: Partial<Emitter>; mode: "2d" | "3d" }> = {
+      "stream/angle": { patch: { style: "stream", direction: "angle", tintAmount: 0 }, mode: "2d" },
+      "stream/angle/3d": { patch: { style: "stream", direction: "angle", tintAmount: 0 }, mode: "3d" },
+      "burst/radial": { patch: { style: "burst", direction: "radial", tintAmount: 0, period: 3.5, life: 2.4 }, mode: "2d" },
+      "sweep/edges": { patch: { style: "sweep", direction: "edges", wave: 0.6, tintAmount: 0, period: 3.5, life: 2.4 }, mode: "2d" },
+      "ripple/radial": { patch: { style: "ripple", direction: "radial", wave: 0.6, tintAmount: 0, period: 3.5, life: 2.4 }, mode: "2d" },
+      "prewarm/tinted": { patch: { style: "stream", direction: "angle", prewarm: true, tintAmount: 0.5, tint: "#ffaa00", turbulence: 0 }, mode: "2d" },
+    };
+    const out: Record<string, { effective: string[]; shown: string[]; weak: Record<string, number> }> = {};
+    for (const [name, st] of Object.entries(states)) {
+      const r = await rig({ count: 9000, width: 240, height: 180, mode: st.mode });
+      if (st.mode === "3d") { r.project.camera.yaw = 0.5; r.project.camera.pitch = 0.3; r.camera.apply(r.project.camera); }
+      const baseE: Partial<Emitter> = { reach: 1.3, life: 2.4, lifeVariation: 0.3, angle: Math.PI, spread: 0.5, turbulence: 0.3, size: 2.2, ...st.patch };
+      const effective: string[] = [], weak: Record<string, number> = {};
+      const e0 = giveEmitter(r, baseE);
+      const shown = [...emitterControls(e0, st.mode === "3d")];
+      // Two moments: while the stream is still growing in (where ramp and delay matter) and once it has settled.
+      const times = [4.7, Math.max(7.5, emitterSettleTime(e0) + 0.3)];
+      const baseImgs = times.map((t) => renderAt(r, t));
+      for (const [id, patch] of Object.entries(changesFor(e0))) {
+        giveEmitter(r, { ...baseE, ...patch });
+        let d = 0;
+        times.forEach((t, i) => { d = Math.max(d, diff(baseImgs[i], renderAt(r, t))); });
+        weak[id] = +d.toFixed(4);
+        if (d > 0.012) effective.push(id);
+      }
+      out[name] = { effective, shown, weak };
+      cleanup(r);
+    }
     return out;
   },
 
@@ -296,6 +491,8 @@ const T = {
 
   async appearance() {
     const r = await rig({ count: 9000, width: 200, height: 150 });
+    // A new project is a clean, still picture now; motion blur only shows on moving particles, so give this one some drifting dust.
+    r.project.environment.dispersion.amount = 0.55;
     settle(r, 4);
     const base = snapshot(r);
     const out: Record<string, { diff: number; lit: number }> = {};
@@ -459,7 +656,11 @@ const T = {
       r.time = 0;
       r.renderer.resetSimulation();
       r.pointers.count = 0;
+      // What the runtime does for every layer: build and upload the launch-point pool of an enabled emitter (and drop it otherwise).
+      const em = r.layer.emitter;
+      r.renderer.setEmitterPool(r.layer.id, em.enabled ? buildEmitterPool(r.buffer, em, r.layer.sampling.seed) : null, emitterSourceKey(em));
       settle(r, 36, 1 / 30);
+      if (em.enabled) r.time = Math.min(14, Math.max(r.time, emitterSettleTime(em)));   // emission presets are judged once their stream has built up
       const img = snapshot(r);
       const bgc = applied.background.color;
       const bg: [number, number, number] = [parseInt(bgc.slice(1, 3), 16), parseInt(bgc.slice(3, 5), 16), parseInt(bgc.slice(5, 7), 16)];
@@ -545,14 +746,14 @@ const T = {
    * The editor-side reference for the export parity test: the same deterministic stepping the Node side applies to the exported page
    * (seek 0, bake, clock 0, six fixed steps), returning a hash of the full frame and a 4x down-sampled copy.
    */
-  async referenceFrame(projectJson: string, width: number, height: number) {
+  async referenceFrame(projectJson: string, width: number, height: number, clock = 0) {
     const canvas = document.createElement("canvas");
     const rt = new StudioRuntime(canvas, parseProject(projectJson), { sampler: new MainThreadSampler(false) });
     rt.resize(width, height, 1);
     await rt.whenReady();
     rt.playback.seek(0);
     rt.bake();
-    rt.clock = 0;
+    rt.clock = clock;
     for (let i = 0; i < 6; i++) rt.advance(1 / 60, { fraction: 1 });
     const img = rt.capture({ transparent: false });
     rt.dispose();

@@ -12,12 +12,12 @@ export { Range, Toggle, Select, Segmented, TextField, Section, Vec3Input };
 const fmtOf = (def: ParamDef): ((v: number) => string) | undefined => (Math.abs(def.max) >= 100000 ? (v) => Math.round(v).toLocaleString("en-US") : undefined);
 
 /** A slider bound to a registered layer parameter ("appearance.size"). */
-export function LP({ path, label, hint }: { path: string; label?: string; hint?: string }) {
+export function LP({ path, label, hint, fmt }: { path: string; label?: string; hint?: string; fmt?: (v: number) => string }) {
   const { layer, setLayer } = useStudio();
   const def = layerParam(path);
   const value = layer ? getIn(layer, path) : undefined;
   if (!def || typeof value !== "number") return null;
-  return <Range label={label ?? def.label} value={value} min={def.min} max={def.max} step={def.step} hint={hint} fmt={fmtOf(def)} onChange={(v) => setLayer(path, v)} />;
+  return <Range label={label ?? def.label} value={value} min={def.min} max={def.max} step={def.step} hint={hint} fmt={fmt ?? fmtOf(def)} onChange={(v) => setLayer(path, v)} />;
 }
 
 /** A slider bound to a registered project-wide parameter ("environment.bloom"). */

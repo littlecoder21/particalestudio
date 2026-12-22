@@ -2,7 +2,7 @@
  * Mounts the real React UI in headless Chromium (WebGL2) and drives it:
  *   npx tsx tools/image-studio-browser/uiCheck.mts
  * It bundles uiEntry.tsx with esbuild (the repo's own react/react-dom when node_modules exists, otherwise REACT_DIR=/path/to/node_modules),
- * then checks: boot + demo render, all 11 inspector tabs, slider edit + undo/redo, presets, layers, timeline, export downloads,
+ * then checks: boot + demo render, all 12 inspector tabs, slider edit + undo/redo, presets, layers, timeline, export downloads,
  * a mobile viewport, and that nothing logs a page error or a React warning.
  * Environment: ESBUILD_MODULE, PLAYWRIGHT_MODULE, CHROME_PATH, REACT_DIR, IPS_OUT.
  */
@@ -115,8 +115,8 @@ await test("boots with the demo project and draws particles", async () => {
   expect(await page.locator("aside.ips-inspector").count() === 1 && await page.locator(".ips-layers, aside[aria-label='Layers']").count() >= 1, "layers / properties panels missing");
 });
 
-const TAB_NAMES = ["Source", "Conversion", "Appearance", "Formation", "Deformation", "Animation", "Physics", "Interaction", "Camera", "Lighting", "Environment"];
-await test("all 11 inspector tabs open and show working controls", async () => {
+const TAB_NAMES = ["Source", "Conversion", "Appearance", "Emission", "Formation", "Deformation", "Animation", "Physics", "Interaction", "Camera", "Lighting", "Environment"];
+await test("all 12 inspector tabs open and show working controls", async () => {
   const counts: Record<string, number> = {};
   for (const name of TAB_NAMES) {
     await page.getByRole("tab", { name, exact: true }).click();
@@ -138,6 +138,50 @@ await test("all 11 inspector tabs open and show working controls", async () => {
   await sleep(300);
   console.log(`      controls per tab: ${Object.entries(counts).map(([k, v]) => `${k}:${v}`).join(" ")}`);
   expect(problems.length === 0, `errors while browsing tabs: ${problems.join(" | ")}`);
+});
+
+await test("Emission tab: switch on from a quick start, aim with the dial, change style, replay, switch off", async () => {
+  const before = problems.length;
+  await page.getByRole("tab", { name: "Emission", exact: true }).click();
+  await sleep(200);
+  const sw = page.locator(".ips-emit-switch input");
+  // The demo project boots with an emission look (Dust Drift): the emitter is on, with its dial and a replay button.
+  expect(await sw.isChecked(), "the demo project should boot with the emitter on");
+  expect(await page.locator(".ips-dial").count() === 1, "direction dial is missing");
+  expect(await page.getByRole("button", { name: "Replay from clean image" }).count() === 1, "replay button missing");
+  // Drive the dial from the keyboard: an arrow key turns the flow direction.
+  const dial = page.locator(".ips-dial");
+  const angle0 = Number(await dial.getAttribute("aria-valuenow"));
+  await dial.focus();
+  await page.keyboard.press("ArrowUp");
+  await sleep(150);
+  const angle1 = Number(await dial.getAttribute("aria-valuenow"));
+  expect(angle1 !== angle0, `the dial ignored the keyboard (${angle0} -> ${angle1})`);
+  // The compass pad sets an exact direction.
+  await page.locator('.ips-pad button[title="Right"]').click();
+  await sleep(150);
+  expect(Number(await dial.getAttribute("aria-valuenow")) === 0, "the Right compass button should point the flow at 0 degrees");
+  // Style: Burst reveals the timing slider that Stream does not have.
+  const labels = async () => (await page.locator("[role=tabpanel] label.s3-range .s3-row > span:first-child").allTextContents()).map((t) => t.trim());
+  expect(!(await labels()).includes("Time between bursts"), "the burst timing slider should be hidden for Stream");
+  await page.locator(".s3-seg button", { hasText: "Burst" }).click();
+  await sleep(200);
+  expect((await labels()).includes("Time between bursts"), "the burst timing slider should appear for Burst");
+  await page.locator(".s3-seg button", { hasText: "Stream" }).first().click();
+  // Replay restarts from the clean image without errors.
+  await page.getByRole("button", { name: "Replay from clean image" }).click();
+  await sleep(300);
+  // Off -> quick starts appear -> one of them switches the emitter on again.
+  await sw.uncheck();
+  await sleep(300);
+  const chips = await page.locator(".ips-quick .ips-chip").allTextContents();
+  console.log(`      quick starts: ${chips.join(", ")}`);
+  expect(chips.length === 4, `expected 4 quick starts, got ${chips.length}`);
+  await page.locator(".ips-quick .ips-chip", { hasText: "Embers up" }).click();
+  await sleep(500);
+  expect(await sw.isChecked(), "a quick start should switch the emitter on");
+  await page.screenshot({ path: join(outDir, "ui-emission-tab.png") });
+  expect(problems.length === before, `errors in the Emission tab: ${problems.slice(before).join(" | ")}`);
 });
 
 await test("a slider edit changes the picture; undo and redo restore it", async () => {

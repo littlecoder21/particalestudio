@@ -74,6 +74,91 @@ float ease(int id, float t) {
 }
 `;
 
+/**
+ * Where a particle sits when the image is fully formed ("home"), including the layer transform and the depth controls.
+ * Shared by the simulation and the emitter so both agree to the last bit. Needs GLSL_COMMON (rot2).
+ */
+export const GLSL_HOME = /* glsl */ `
+uniform vec4 uXf, uXf2, uDepthA, uDepthB;
+
+float depthZ(float raw, vec2 xy, float rz) {
+  float d = uDepthA.y > 0.5 ? 1.0 - raw : raw;
+  float span = max(1e-4, uDepthB.x - uDepthA.w);
+  d = clamp((d - uDepthA.w) / span, 0.0, 1.0);
+  float r = length(xy);
+  float t = clamp((r - 0.4) / 0.8, 0.0, 1.0);
+  float att = 1.0 - uDepthB.z * t * t * (3.0 - 2.0 * t);
+  return (d - 0.5 + uDepthA.z) * uDepthA.x * att + (rz - 0.5) * uDepthB.y + uDepthB.w * 0.5 * r * r;
+}
+vec3 homeOf(vec4 pd, vec4 rr) {
+  vec2 xy = pd.xy * vec2(uXf2.y, uXf2.z);
+  float z = depthZ(pd.z, xy, rr.z);
+  return vec3(rot2(xy, uXf2.x), z) * uXf.w + uXf.xyz;
+}
+`;
+
+/**
+ * The layer's colour pipeline (colour mode, hue, brightness, contrast, saturation), shared by the image particles and the
+ * emitted ones so a dust cloud follows whatever colour mode the image uses. Needs GLSL_COMMON. `p` is the particle's
+ * world position, `t` the shader clock.
+ */
+export const GLSL_STYLE = /* glsl */ `
+uniform vec4 uAppB, uAppC, uAppD, uAppF, uDispC;
+uniform vec3 uPal[${MAX_PALETTE}];
+uniform int uPalN;
+uniform vec3 uMono;
+
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  float e = 1.0e-10;
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+vec3 paletteAt(float t) {
+  float x = clamp(t, 0.0, 1.0) * float(max(uPalN - 1, 0));
+  int i0 = int(floor(x));
+  int i1 = min(i0 + 1, max(uPalN - 1, 0));
+  return mix(uPal[i0], uPal[i1], fract(x));
+}
+float pingPong(float t) { return abs(fract(t * 0.5) * 2.0 - 1.0); }
+
+vec3 styleColor(vec3 c, vec3 rr, float group, float depthRaw, vec3 p, float t) {
+  float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  int mode = int(uAppC.y + 0.5);
+  float anim = t * uAppF.z;
+  float ca = uAppF.w;
+  float ph = ca * anim * 0.1;
+  if (mode != 0) {
+    vec3 mc = c;
+    if (mode == 1) mc = uMono * (0.25 + 0.75 * l0);
+    else if (mode == 2) mc = uPal[int(mod(floor(group + 0.5), float(uPalN)))] * (0.55 + 0.6 * l0);
+    else if (mode == 3) mc = paletteAt(pingPong(clamp(0.5 + p.x / max(uDispC.x, 0.2) * 0.3 + p.y * 0.3, 0.0, 1.0) + ph));
+    else if (mode == 4) mc = uPal[min(int(floor(rr.y * float(uPalN))), uPalN - 1)] * (0.7 + 0.4 * l0);
+    else if (mode == 5) mc = paletteAt(pingPong(l0 + ph));
+    else if (mode == 6) mc = paletteAt(pingPong(depthRaw + ph));
+    else if (mode == 7) mc = paletteAt(pingPong(clamp(0.5 + p.x / max(uDispC.x, 0.2) * 0.5, 0.0, 1.0) + ph));
+    else if (mode == 8) { float L = max(2.0, uAppD.x); mc = floor(c * L + 0.5) / L; }
+    c = mix(c, mc, uAppC.w);
+  }
+  c *= 1.0 + (rr.y - 0.5) * uAppC.z * 0.8;
+  vec3 hsv = rgb2hsv(max(c, vec3(0.0)));
+  hsv.x = fract(hsv.x + uAppC.x + (rr.z - 0.5) * uAppC.z * 0.08 + (mode == 0 ? ca * fract(anim * 0.1 + l0 * 0.6) : 0.0));
+  c = hsv2rgb(hsv);
+  float lc = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(lc), c, uAppB.w);
+  c = (c - 0.5) * uAppB.z + 0.5;
+  c *= uAppB.y;
+  return c;
+}
+`;
+
 /** Scatter + formation target. Mirrors animation/FormationEngine.ts. Needs uFormA..D, uEnv (aspect, depthScatter). */
 export const GLSL_FORMATION = /* glsl */ `
 vec3 scatterVec(float shape, vec3 r, float rnd) {

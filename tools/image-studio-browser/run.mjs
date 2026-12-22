@@ -96,6 +96,48 @@ await test("deformer panel shows exactly the parameters each deformer reads (no 
   expect(problems.length === 0, problems.join("\n      "));
 });
 
+await test("emitter: image starts clean, the stream grows, flies where told, vanishes, and is a pure function of time", async () => {
+  const r = await run("emitter");
+  save("emitter-established.png", r.url); save("emitter-clean.png", r.cleanUrl);
+  console.log("      ", JSON.stringify({ atStart: +r.atStart.toFixed(3), beforeDelay: +r.beforeDelay.toFixed(3), growth: r.growth.map((v) => +v.toFixed(2)), burst: Object.fromEntries(Object.entries(r.burst).map(([k, v]) => [k, +v.toFixed(3)])), lod: r.lod, bounds: r.bounds }));
+  expect(r.atStart < 0.02 && r.beforeDelay < 0.02, `the image must be clean before the first particle is born (${r.atStart}, ${r.beforeDelay})`);
+  expect(r.growth[0] > 0.05, "the stream must appear after the start delay");
+  expect(r.growth[0] < r.growth[1] && r.growth[1] < r.growth[2] && r.growth[2] < r.growth[3] * 1.02, `the stream must grow: ${r.growth}`);
+  expect(r.dirs.left.dx < -4 && r.dirs.right.dx > 4, `horizontal directions: left dx=${r.dirs.left.dx.toFixed(1)} right dx=${r.dirs.right.dx.toFixed(1)}`);
+  expect(r.dirs.up.dy < -4 && r.dirs.down.dy > 4, `vertical directions: up dy=${r.dirs.up.dy.toFixed(1)} down dy=${r.dirs.down.dy.toFixed(1)}`);
+  expect(Math.abs(r.dirs.left.dy) < Math.abs(r.dirs.left.dx) && Math.abs(r.dirs.up.dx) < Math.abs(r.dirs.up.dy), "a stream flies along its axis");
+  expect(Math.abs(r.radial.dx) < r.radial.imgW * 0.2 && Math.abs(r.radial.dy) < r.radial.imgW * 0.2 && r.radial.w > r.radial.imgW * 1.1, `radial emission surrounds the image (dx=${r.radial.dx.toFixed(1)}, width ${r.radial.w} vs ${r.radial.imgW})`);
+  expect(r.burst.during > 0.1, "a burst is visible while its particles live");
+  expect(r.burst.gap < 0.02, `particles vanish at the end of life: the gap between bursts must be the clean image (${r.burst.gap})`);
+  expect(r.burst.next > 0.1, "the burst repeats");
+  expect(r.rewind.same && r.rewind.differs && r.rewind.near, `emission must be a pure function of time: ${JSON.stringify(r.rewind)}`);
+  expect(r.lod.half < r.lod.full * 0.75, `level of detail thins the pool (${r.lod.full} → ${r.lod.half})`);
+  expect(Math.abs(r.lod.meanHalf - r.lod.meanFull) / r.lod.meanFull < 0.12 && r.lod.drift < 14, `a thinned stream keeps its look (mean ${r.lod.meanFull.toFixed(1)} → ${r.lod.meanHalf.toFixed(1)}, drift ${r.lod.drift.toFixed(1)})`);
+  expect(r.bounds.overRight < 6, `a left-flying stream must not appear right of the image (${r.bounds.overRight}px)`);
+  expect(r.bounds.overLeft <= r.bounds.allowedLeft + 14, `the stream must stop at its reach (${r.bounds.overLeft}px > ${r.bounds.allowedLeft.toFixed(0)}px)`);
+  expect(r.bounds.overTop < 16 && r.bounds.overBottom < 16, "no sideways leakage without spread");
+});
+
+await test("emitter: dust follows the layer's colour mode, shape, glow, opacity and deformers", async () => {
+  const r = await run("emitterLook");
+  console.log("      ", JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, +v.toFixed(3)]))));
+  const flat = Object.entries(r).filter(([, v]) => v < 0.05);
+  expect(flat.length === 0, `no visible effect on the emitted particles: ${flat.map(([k]) => k)}`);
+});
+
+await test("emitter panel shows exactly the controls that matter (no dead sliders, nothing useful hidden)", async () => {
+  const r = await run("emitterParams");
+  const problems = [];
+  for (const [state, v] of Object.entries(r)) {
+    const dead = v.shown.filter((k) => !v.effective.includes(k));
+    const hidden = v.effective.filter((k) => !v.shown.includes(k));
+    if (dead.length) problems.push(`${state}: shown but no effect: ${dead.map((k) => `${k}(${v.weak[k]})`).join(", ")}`);
+    if (hidden.length) problems.push(`${state}: effective but hidden: ${hidden.map((k) => `${k}(${v.weak[k]})`).join(", ")}`);
+  }
+  console.log("      states:", Object.entries(r).map(([k, v]) => `${k}=${v.shown.length}`).join(" "));
+  expect(problems.length === 0, problems.join("\n      "));
+});
+
 await test("pointer interaction modes act on particles", async () => {
   const r = await run("interaction");
   console.log("      ", Object.entries(r).map(([k, v]) => `${k}:${(v.moved * 100).toFixed(0)}%`).join(" "));
@@ -135,7 +177,7 @@ await test("level of detail thins and restores the image", async () => {
   expect(r.back.active === 20000, "restored count");
 });
 
-await test("all 41 built-in presets render (contact sheet saved)", async () => {
+await test("all built-in presets render (emission presets at their settled time) (contact sheet saved)", async () => {
   const { out, url } = await run("presets");
   save("presets-sheet.png", url);
   const bad = Object.entries(out).filter(([, v]) => v.nan > 0 || v.lit < 0.004);

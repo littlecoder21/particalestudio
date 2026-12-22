@@ -13,8 +13,10 @@ import type { EasingName } from "../animation/easing";
 import { CameraRig } from "../camera/CameraRig";
 import type { CameraTool } from "../camera/CameraRig";
 import type { ParticleBuffer } from "../core/ParticleBuffer";
+import { emitterSourceKey } from "../core/emitter";
 import { samplingDependencies } from "../core/types";
 import type { CameraConfig, ImageAsset, ImageProject, Layer } from "../core/types";
+import { buildEmitterPool } from "../image/EmitterSources";
 import { assetKey as defaultAssetKey, decodeAsset } from "../image/ImageLoader";
 import type { RGBAImage } from "../image/ImageAnalyzer";
 import { PointerInteraction } from "../interaction/PointerInteraction";
@@ -72,6 +74,7 @@ export class StudioRuntime {
   private chains = new Map<string, Chain>();
   private wanted = new Map<string, string>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private emitTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private generation = new Map<string, number>();
   private pendingLayers = new Set<string>();
   private raf = 0;
@@ -132,6 +135,7 @@ export class StudioRuntime {
       if (delay <= 0) void this.sampleLayer(layer.id, key);
       else this.timers.set(layer.id, setTimeout(() => void this.sampleLayer(layer.id, key), delay));
     }
+    for (const layer of this.project.layers) this.syncEmitter(layer.id);
     if (!this.loaded) {
       this.loaded = true;
       if (this.project.timeline.autoplay) this.playback.play();
@@ -148,6 +152,9 @@ export class StudioRuntime {
     const t = this.timers.get(id);
     if (t) clearTimeout(t);
     this.timers.delete(id);
+    const et = this.emitTimers.get(id);
+    if (et) clearTimeout(et);
+    this.emitTimers.delete(id);
     this.renderer.removeLayer(id);
     this.checkReady();
   }
@@ -180,6 +187,7 @@ export class StudioRuntime {
       const current = this.project.layers.find((l) => l.id === id) ?? layer;
       const slot = this.slotFor(current, result.buffers.length);
       this.renderer.setLayer({ id, a: result.buffers[slot], b: result.buffers[slot + 1] ?? null, slotBase: slot });
+      this.syncEmitter(id, true);
       this.pendingLayers.delete(id);
       this.setState(id, "ready");
       this.checkReady();
@@ -188,6 +196,45 @@ export class StudioRuntime {
       this.setState(id, "error", error instanceof Error ? error.message : String(error));
       this.checkReady();
     }
+  }
+
+  /**
+   * Keeps the GPU launch-point pool of a layer's emitter in step with its settings. The pool only depends on the source image
+   * buffer and on a handful of "which particles launch" settings (see emitterSourceKey); every other emitter control is a
+   * shader uniform and costs nothing here. Rebuilds are debounced while a slider is dragged and the pool is freed when the
+   * emitter is switched off.
+   */
+  private syncEmitter(id: string, immediate = false): void {
+    const layer = this.project.layers.find((l) => l.id === id);
+    const chain = this.chains.get(id);
+    const pending = this.emitTimers.get(id);
+    if (!layer || !layer.emitter.enabled || !chain) {
+      if (pending) { clearTimeout(pending); this.emitTimers.delete(id); }
+      if (this.renderer.emitterKey(id) !== undefined) this.renderer.setEmitterPool(id, null, "");
+      return;
+    }
+    const key = this.emitterKeyOf(layer, chain);
+    if (this.renderer.emitterKey(id) === key && !pending) return;
+    if (pending) clearTimeout(pending);
+    const run = () => {
+      this.emitTimers.delete(id);
+      const cur = this.project.layers.find((l) => l.id === id);
+      const ch = this.chains.get(id);
+      if (!cur || !ch || this.disposed || !cur.emitter.enabled) return;
+      const k = this.emitterKeyOf(cur, ch);
+      if (this.renderer.emitterKey(id) === k) return;
+      const slot = this.renderer.layerSlot(id) ?? this.slotFor(cur, ch.buffers.length);
+      const buffer = ch.buffers[Math.min(slot, ch.buffers.length - 1)];
+      const pool = buffer ? buildEmitterPool(buffer, cur.emitter, cur.sampling.seed) : null;
+      this.renderer.setEmitterPool(id, pool, k);
+    };
+    if (immediate || this.debounceMs <= 0 || this.renderer.emitterKey(id) === undefined) run();
+    else this.emitTimers.set(id, setTimeout(run, this.debounceMs));
+  }
+
+  private emitterKeyOf(layer: Layer, chain: Chain): string {
+    const slot = this.renderer.layerSlot(layer.id) ?? this.slotFor(layer, chain.buffers.length);
+    return `${chain.key}#${slot}#${layer.sampling.seed}#${emitterSourceKey(layer.emitter)}`;
   }
 
   private slotFor(layer: Layer, length: number): number {
@@ -235,7 +282,10 @@ export class StudioRuntime {
       const chain = this.chains.get(layer.id);
       if (!chain || chain.buffers.length < 2) continue;
       const slot = this.slotFor(layer, chain.buffers.length);
-      if (this.renderer.layerSlot(layer.id) !== slot) this.renderer.setMorphPair(layer.id, chain.buffers[slot], chain.buffers[slot + 1], slot);
+      if (this.renderer.layerSlot(layer.id) !== slot) {
+        this.renderer.setMorphPair(layer.id, chain.buffers[slot], chain.buffers[slot + 1], slot);
+        this.syncEmitter(layer.id);
+      }
     }
 
     const total = this.totalParticles;
@@ -273,6 +323,13 @@ export class StudioRuntime {
 
   /** Cancels simulation drift: every particle jumps to where the current formation wants it. */
   bake(): void { this.renderer.resetSimulation(); }
+
+  /** Starts the animation clock over: the image is clean again and the emission builds up from nothing. */
+  restart(): void {
+    this.clock = 0;
+    this.playback.seek(0);
+    this.renderer.resetSimulation();
+  }
 
   resize(cssW: number, cssH: number, dpr: number): void {
     this.renderer.resize(cssW, cssH, dpr);
@@ -314,6 +371,7 @@ export class StudioRuntime {
     this.disposed = true;
     this.stop();
     for (const t of this.timers.values()) clearTimeout(t);
+    for (const t of this.emitTimers.values()) clearTimeout(t);
     for (const d of this.detach) d();
     this.detach = [];
     this.sampler.dispose();

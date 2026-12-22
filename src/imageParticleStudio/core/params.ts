@@ -1,7 +1,7 @@
 /**
  * Parameter registry: the single source of truth for numeric ranges and for what the timeline can animate.
  *
- * Path grammar (used by timeline tracks and the animation overlay):
+ * Path grammar (used by timeline tracks and the animation overlay; emitter settings live on the layer: layer.<id>.emitter.reach):
  *   camera.yaw, light.intensity, environment.bloom, physics.drag, interaction.strength    — global
  *   layer.<layerId>.<relative path>                                                      — a layer
  *   layer.<layerId>.deformer.<deformerId>.<key>                                          — a deformer on a layer
@@ -18,9 +18,12 @@ export interface ParamDef {
   min: number;
   max: number;
   step: number;
+  /** Range-checked on load but not animatable (it only takes effect when the layer is rebuilt, or it is a start-up constant). */
+  static?: boolean;
 }
 
 const p = (path: string, label: string, group: string, min: number, max: number, step = 0.01): ParamDef => ({ path, label, group, min, max, step });
+const st = (path: string, label: string, group: string, min: number, max: number, step = 0.01): ParamDef => ({ path, label, group, min, max, step, static: true });
 
 export const LAYER_PARAMS: ParamDef[] = [
   p("opacity", "Layer opacity", "Layer", 0, 1),
@@ -99,6 +102,40 @@ export const LAYER_PARAMS: ParamDef[] = [
   p("formation.fade", "Fade while dispersed", "Formation", 0, 1),
   p("formation.stiffness", "Spring stiffness", "Formation", 0, 160),
   p("formation.damping", "Spring damping", "Formation", 0.5, 40),
+
+  p("emitter.intensity", "Emission intensity", "Emission", 0, 1),
+  st("emitter.life", "Particle life (s)", "Emission", 0.3, 20, 0.05),
+  st("emitter.lifeVariation", "Life variation", "Emission", 0, 1),
+  st("emitter.period", "Cycle period (s)", "Emission", 0.5, 30, 0.1),
+  st("emitter.wave", "Wave width", "Emission", 0, 1),
+  st("emitter.delay", "Start delay (s)", "Emission", 0, 30, 0.1),
+  st("emitter.ramp", "Ramp-up (s)", "Emission", 0, 30, 0.1),
+  st("emitter.count", "Emitted particles", "Emission", 500, 400_000, 500),
+  st("emitter.facing", "Facing side", "Emission", 0, 1),
+  p("emitter.jitter", "Birth scatter", "Emission", 0, 0.2, 0.001),
+  p("emitter.angle", "Direction angle", "Emission", -6.2832, 6.2832),
+  p("emitter.elevation", "Depth tilt", "Emission", -1.5708, 1.5708),
+  p("emitter.spread", "Spread", "Emission", 0, 3.1416),
+  p("emitter.reach", "Reach", "Emission", 0.05, 8),
+  p("emitter.speedVariation", "Speed variation", "Emission", 0, 1),
+  p("emitter.drag", "Easing (drag)", "Emission", -3, 6),
+  p("emitter.wind.0", "Wind X", "Emission", -3, 3),
+  p("emitter.wind.1", "Wind Y", "Emission", -3, 3),
+  p("emitter.wind.2", "Wind Z", "Emission", -3, 3),
+  p("emitter.gravity", "Gravity", "Emission", -3, 3),
+  p("emitter.turbulence", "Turbulence", "Emission", 0, 2),
+  p("emitter.turbulenceScale", "Turbulence scale", "Emission", 0.2, 8),
+  p("emitter.swirl", "Swirl", "Emission", -6.2832, 6.2832),
+  p("emitter.size", "Particle size", "Emission", 0.1, 6),
+  p("emitter.sizeStart", "Size at birth", "Emission", 0, 4),
+  p("emitter.sizeEnd", "Size at death", "Emission", 0, 4),
+  p("emitter.sizeVariation", "Size variation", "Emission", 0, 1),
+  p("emitter.opacity", "Opacity", "Emission", 0, 1),
+  p("emitter.fadeIn", "Fade in", "Emission", 0, 0.5),
+  p("emitter.fadeOut", "Fade out", "Emission", 0, 1),
+  p("emitter.streak", "Streak", "Emission", 0, 1),
+  p("emitter.twinkle", "Twinkle", "Emission", 0, 1),
+  p("emitter.tintAmount", "Tint amount", "Emission", 0, 1),
 
   p("morph.position", "Morph position", "Morph", 0, 16, 0.01),
   p("morph.artistic", "Artistic path", "Morph", 0, 1),
@@ -240,6 +277,7 @@ export function listAnimatable(project: ImageProject): AnimatableParam[] {
   const out: AnimatableParam[] = [];
   for (const layer of project.layers) {
     for (const def of LAYER_PARAMS) {
+      if (def.static) continue;
       const value = readPath(layer, def.path);
       if (value !== undefined) out.push({ ...def, full: `layer.${layer.id}.${def.path}`, owner: layer.name, value });
     }

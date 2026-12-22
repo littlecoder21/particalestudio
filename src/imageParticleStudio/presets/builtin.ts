@@ -1,7 +1,8 @@
 /**
- * The built-in preset library: 41 complete looks in seven categories. Every preset is plain data (see presetTypes) that goes
+ * The built-in preset library: 55 complete looks in nine categories (the Emission ones come first: a clean image with a live particle stream). Every preset is plain data (see presetTypes) that goes
  * through the same applyPreset path as user presets, so each one is tested by loading it into a project and rendering it.
  */
+import type { Emitter } from "../core/types";
 import type { Preset, PresetCategory, PresetPatch } from "./presetTypes";
 
 const DARK = { mode: "solid", color: "#06080d", color2: "#151b2b" } as const;
@@ -14,9 +15,73 @@ const dense = (count: number, extra: PresetPatch["sampling"] = {}): PresetPatch[
 });
 const intro = (duration = 6): PresetPatch["timeline"] => ({ duration, loop: "loop", tracks: [{ target: "formation.progress", keys: [[0, 0], [duration * 0.42, 1, "outCubic"], [duration * 0.7, 1], [duration, 0, "inOutCubic"]] }] });
 
+/** An emitter that is switched on; everything not listed keeps the defaults (core/defaults.ts, defaultEmitter). */
+const emit = (e: Partial<Emitter>): Partial<Emitter> => ({ enabled: true, ...e });
+const UP = Math.PI / 2, DOWN = (3 * Math.PI) / 2;
+
 const make = (id: string, name: string, category: PresetCategory, description: string, swatch: [string, string], patch: PresetPatch): Preset => ({ id, name, category, description, swatch, patch });
 
 export const BUILTIN_PRESETS: Preset[] = [
+  /* ───────────── Emission: the image stays clean, particles stream out of it forever ───────────── */
+  make("dust-drift-left", "Dust Drift", "Emission", "The portrait stays intact while dust lifts off its left edge, drifts away, grows thin and fades — endlessly.", ["#8fb3ff", "#1c2a4a"], {
+    sampling: dense(260_000), appearance: { shape: "dust", size: 1.1, sizeVariation: 0.5, opacity: 0.92, softness: 0.4 },
+    motion: { amount: 0.25, floating: 0.35, noise: 0.5 }, background: DARK, environment: { ambientCount: 14_000, ambientOpacity: 0.4, ambientSpread: 1.35, vignette: 0.25 },
+    emitter: emit({ style: "stream", direction: "angle", angle: Math.PI, spread: 0.45, reach: 1.7, life: 3.8, lifeVariation: 0.4, count: 90_000, source: "edge", facing: 0.75, drag: 1.4, turbulence: 0.4, size: 1, sizeStart: 0.9, sizeEnd: 0.35, opacity: 0.9, fadeOut: 0.6, delay: 0.5, ramp: 3.2 }),
+  }),
+  make("wind-sweep-right", "Wind Sweep", "Emission", "A steady wind peels streaks of dust off the right side.", ["#ffd9a8", "#24180e"], {
+    sampling: dense(240_000), appearance: { shape: "dust", size: 1.05, opacity: 0.95 }, motion: { amount: 0.2 }, background: DARK, environment: { ambientCount: 10_000, vignette: 0.3 },
+    emitter: emit({ style: "stream", direction: "angle", angle: 0, spread: 0.22, reach: 2.4, life: 3, lifeVariation: 0.5, count: 110_000, source: "edge", facing: 0.8, drag: 0.4, wind: [0.25, 0.04, 0], turbulence: 0.55, streak: 0.3, sizeEnd: 0.3, ramp: 3 }),
+  }),
+  make("rising-embers", "Rising Embers", "Emission", "Glowing sparks climb from the bright parts and flicker out.", ["#ff9a3c", "#1a0c06"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1, opacity: 0.9 }, background: DARK, environment: { bloom: 0.55, bloomThreshold: 0.45, ambientCount: 8_000, vignette: 0.35 },
+    emitter: emit({ style: "stream", direction: "angle", angle: UP, spread: 0.7, reach: 1.5, life: 3.2, lifeVariation: 0.5, count: 100_000, source: "bright", facing: 0.3, gravity: -0.35, turbulence: 0.65, turbulenceScale: 2.2, size: 0.85, sizeStart: 1, sizeEnd: 0.1, tint: "#ff7a2a", tintAmount: 0.85, twinkle: 0.6, blend: "additive", fadeOut: 0.5 }),
+  }),
+  make("soft-smoke", "Soft Smoke", "Emission", "Particles swell and thin out as they rise, like smoke off the picture.", ["#b9c2cf", "#161a22"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1, softness: 0.7 }, background: NIGHT, environment: { haze: 0.1, hazeColor: "#aab6c8", vignette: 0.35 },
+    emitter: emit({ style: "stream", direction: "angle", angle: UP, spread: 0.5, reach: 1.7, life: 5.2, lifeVariation: 0.4, count: 70_000, source: "edge", facing: 0.5, drag: 1, turbulence: 1, turbulenceScale: 1.2, size: 1.7, sizeStart: 0.6, sizeEnd: 2.4, opacity: 0.35, fadeIn: 0.25, fadeOut: 0.7, tint: "#b9c2cf", tintAmount: 0.6, ramp: 4 }),
+  }),
+  make("pollen-bloom", "Pollen Bloom", "Emission", "A soft cloud of pollen puffs out in every direction and hangs around the picture.", ["#ffe27a", "#2c3b1f"], {
+    sampling: dense(240_000), appearance: { shape: "dust", size: 1.05 }, background: DARK, environment: { ambientCount: 6_000, vignette: 0.3 },
+    emitter: emit({ style: "stream", direction: "radial", spread: 0.45, reach: 0.6, life: 3.6, lifeVariation: 0.5, count: 80_000, source: "all", drag: 1.8, turbulence: 0.55, turbulenceScale: 2.4, size: 0.9, sizeEnd: 0.2, twinkle: 0.3, opacity: 0.85, ramp: 3 }),
+  }),
+  make("edge-halo", "Edge Halo", "Emission", "A thin glowing halo leaves the outline of the subject and fans outwards.", ["#7fe9ff", "#06141c"], {
+    sampling: dense(240_000), appearance: { shape: "dust", size: 1 }, background: DARK, environment: { bloom: 0.5, bloomThreshold: 0.5, vignette: 0.4 },
+    emitter: emit({ style: "stream", direction: "edges", spread: 0.25, reach: 0.5, life: 2.6, lifeVariation: 0.3, count: 100_000, source: "edge", drag: 1, turbulence: 0.2, size: 0.85, sizeEnd: 0.15, tint: "#7fe9ff", tintAmount: 0.65, blend: "additive", opacity: 0.9, ramp: 2.5 }),
+  }),
+  make("falling-ash", "Falling Ash", "Emission", "Grey ash sifts down and sideways off the picture.", ["#cfcfcf", "#1a1a1a"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: DARK, environment: { vignette: 0.4 },
+    emitter: emit({ style: "stream", direction: "angle", angle: DOWN, spread: 0.4, reach: 0.9, life: 4.4, lifeVariation: 0.5, count: 90_000, source: "dark", facing: 0.4, gravity: 0.55, wind: [-0.12, 0, 0], turbulence: 0.55, size: 0.9, sizeEnd: 0.4, tint: "#cfcfcf", tintAmount: 0.5, opacity: 0.8, ramp: 3.4 }),
+  }),
+  make("spiral-vortex", "Spiral Vortex", "Emission", "The stream leaves in a wide spiral around the picture.", ["#9a7bff", "#120d26"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: NIGHT, environment: { vignette: 0.35 },
+    emitter: emit({ style: "stream", direction: "radial", spread: 0.2, reach: 1.9, life: 4.2, lifeVariation: 0.3, count: 120_000, source: "edge", drag: 0.8, swirl: 4.2, turbulence: 0.2, streak: 0.2, size: 0.95, sizeEnd: 0.25, ramp: 3 }),
+  }),
+  make("pulse-rings", "Pulse Rings", "Emission", "Rings of dust leave the picture in waves, from the centre outwards.", ["#9fe2ff", "#0b1822"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: DARK, environment: { vignette: 0.35 },
+    emitter: emit({ style: "ripple", direction: "radial", spread: 0.1, period: 3.2, wave: 0.7, life: 1.8, lifeVariation: 0.1, reach: 0.65, count: 110_000, source: "all", drag: 0.6, turbulence: 0.1, tint: "#9fe2ff", tintAmount: 0.5, size: 1.1, sizeEnd: 0.3, delay: 0.6, ramp: 0.2 }),
+  }),
+  make("burst-loop", "Burst Loop", "Emission", "The picture releases a burst of dust, which fades away before the next one.", ["#ffb870", "#2a1608"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: DARK, environment: { vignette: 0.35 },
+    emitter: emit({ style: "burst", direction: "radial", spread: 0.5, period: 4, life: 2.6, lifeVariation: 0.2, reach: 2.2, count: 110_000, source: "edge", drag: 3, turbulence: 0.15, streak: 0.3, size: 1.05, sizeEnd: 0.2, delay: 0.8, ramp: 0.2 }),
+  }),
+  make("absorb-gather", "Absorb & Gather", "Emission", "Dust streams in from the dark and is drawn into the picture.", ["#7fd6ff", "#0b1220"], {
+    sampling: dense(240_000), appearance: { shape: "dust", size: 1 }, background: DARK, environment: { vignette: 0.35 },
+    emitter: emit({ style: "stream", reverse: true, direction: "radial", spread: 0.5, reach: 1.9, life: 3.4, lifeVariation: 0.4, count: 110_000, source: "edge", drag: -1, turbulence: 0.3, size: 1, sizeStart: 0.3, sizeEnd: 0.9, fadeIn: 0.45, fadeOut: 0.3, tint: "#7fd6ff", tintAmount: 0.4, ramp: 3 }),
+  }),
+  make("sweep-scan", "Sweep Scan", "Emission", "A scan line crosses the picture and throws dust off as it passes.", ["#6ee7ff", "#06141c"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: DARK, environment: { bloom: 0.45, bloomThreshold: 0.5, vignette: 0.4 },
+    emitter: emit({ style: "sweep", direction: "edges", angle: 0, spread: 0.45, period: 4.5, wave: 0.55, life: 2.4, lifeVariation: 0.2, reach: 0.7, count: 80_000, source: "all", drag: 1, turbulence: 0.2, tint: "#6ee7ff", tintAmount: 0.55, blend: "additive", opacity: 0.6, size: 0.85, sizeEnd: 0.2, delay: 0.6, ramp: 0.2 }),
+  }),
+  make("fountain", "Fountain", "Emission", "Dust shoots up from the picture and falls back under gravity.", ["#ffe29a", "#1d2a40"], {
+    sampling: dense(220_000), appearance: { shape: "dust", size: 1 }, background: NIGHT, environment: { vignette: 0.35 },
+    emitter: emit({ style: "stream", direction: "angle", angle: UP, spread: 0.35, reach: 1.9, life: 2.8, lifeVariation: 0.3, count: 90_000, source: "bright", facing: 0.4, drag: 0.2, gravity: 1.3, wind: [0.05, 0, 0], turbulence: 0.15, size: 0.95, sizeEnd: 0.3, ramp: 2.8 }),
+  }),
+  make("orbit-halo-3d", "Orbit Halo 3D", "Emission", "In 3D the dust leaves in every direction and forms a slowly turning halo around the relief.", ["#9fd8ff", "#080c18"], {
+    mode: "3d", depth: { method: "brightness", strength: 1.1, thickness: 0.12 }, sampling: dense(200_000), appearance: { shape: "dust", size: 0.95 }, background: NIGHT,
+    camera: { yaw: 0.35, pitch: 0.15, distance: 4.2, autoRotate: 0.22 }, environment: { bloom: 0.4, bloomThreshold: 0.5, vignette: 0.4 },
+    emitter: emit({ style: "stream", direction: "radial", spread: 1.1, reach: 1.3, life: 4.2, lifeVariation: 0.4, count: 120_000, source: "edge", drag: 1.2, turbulence: 0.4, size: 0.9, sizeEnd: 0.25, tint: "#9fd8ff", tintAmount: 0.4, blend: "additive", opacity: 0.8, ramp: 3.4 }),
+  }),
+
   /* ───────────── Image Reconstruction ───────────── */
   make("gather-dust", "Gather Dust Portrait", "Image Reconstruction", "Dense organic dust that dissolves to the left, original colours, drifting specks around it.", ["#8fb3ff", "#1c2a4a"], {
     sampling: dense(260_000), appearance: { shape: "dust", size: 1.1, sizeVariation: 0.5, opacity: 0.92, softness: 0.4 },
@@ -179,6 +244,6 @@ export const BUILTIN_PRESETS: Preset[] = [
   }),
 ];
 
-export const PRESET_CATEGORIES: PresetCategory[] = ["Image Reconstruction", "Atmospheric", "Formation", "Disintegration", "Deformation", "3D", "Interaction", "Morph", "Custom"];
+export const PRESET_CATEGORIES: PresetCategory[] = ["Emission", "Image Reconstruction", "Atmospheric", "Formation", "Disintegration", "Deformation", "3D", "Interaction", "Morph", "Custom"];
 
 export const findPreset = (id: string, extra: Preset[] = []): Preset | undefined => [...BUILTIN_PRESETS, ...extra].find((p) => p.id === id);

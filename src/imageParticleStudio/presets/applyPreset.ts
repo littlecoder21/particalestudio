@@ -6,7 +6,7 @@
  */
 import { cloneProject, findLayer, normalizeProject } from "../core/project";
 import {
-  defaultAppearance, defaultCamera, defaultDeformer, defaultDepth, defaultEnvironment, defaultForce, defaultFormation, defaultInteraction, defaultLight,
+  defaultAppearance, defaultCamera, defaultDeformer, defaultDepth, defaultEmitter, defaultEnvironment, defaultForce, defaultFormation, defaultInteraction, defaultLight,
   defaultMorph, defaultMotion, defaultPhysics, defaultTimeline, newId,
 } from "../core/defaults";
 import { readParam, resolveParam } from "../core/params";
@@ -47,12 +47,14 @@ export function applyPreset(project: ImageProject, patch: PresetPatch, layerId: 
     layer.formation = defaultFormation();
     layer.morph = { ...defaultMorph(), mapping: layer.morph.mapping };
     layer.deformers = [];
+    layer.emitter = defaultEmitter();
     if (patch.sampling) mergeInto(layer.sampling as unknown as Obj, patch.sampling as Obj);
     if (patch.depth) mergeInto(layer.depth as unknown as Obj, patch.depth as Obj);
     if (patch.appearance) mergeInto(layer.appearance as unknown as Obj, patch.appearance as Obj);
     if (patch.motion) mergeInto(layer.motion as unknown as Obj, patch.motion as Obj);
     if (patch.formation) mergeInto(layer.formation as unknown as Obj, patch.formation as Obj);
     if (patch.morph) mergeInto(layer.morph as unknown as Obj, patch.morph as Obj);
+    if (patch.emitter) mergeInto(layer.emitter as unknown as Obj, patch.emitter as Obj);
     layer.deformers = (patch.deformers ?? []).map((d) => ({ ...defaultDeformer(d.type), ...d, id: newId("df") }));
   }
 
@@ -107,6 +109,7 @@ export function capturePatch(project: ImageProject, layerId: string = project.ac
     patch.motion = copy(layer.motion);
     patch.formation = copy(layer.formation);
     patch.morph = copy(layer.morph);
+    patch.emitter = copy(layer.emitter);
     patch.deformers = layer.deformers.map((d) => { const { id: _id, ...rest } = copy(d); void _id; return rest; });
     const tracks: PresetTrack[] = [];
     for (const al of project.timeline.layers) {

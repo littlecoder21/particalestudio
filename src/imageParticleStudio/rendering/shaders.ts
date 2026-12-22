@@ -1,5 +1,5 @@
 /** GLSL ES 3.00 sources for every program the renderer uses. */
-import { GLSL_COMMON, GLSL_DEFORM, GLSL_FORCES, GLSL_FORMATION, MAX_BURSTS, MAX_FORCES, MAX_PALETTE, MAX_POINTERS } from "./shaderChunks";
+import { GLSL_COMMON, GLSL_DEFORM, GLSL_FORCES, GLSL_FORMATION, GLSL_HOME, GLSL_STYLE, MAX_BURSTS, MAX_FORCES, MAX_POINTERS } from "./shaderChunks";
 
 /* ───────────────────────────── simulation (transform feedback) ───────────────────────────── */
 
@@ -13,25 +13,11 @@ out vec4 oPos; out vec4 oVel;
 
 uniform float uDt, uTime, uInit, uProgress, uRecovery;
 uniform vec4 uFormA, uFormB, uFormC, uFormD, uEnv;
-uniform vec4 uXf, uXf2, uDepthA, uDepthB, uMorph, uPhys, uPhys2;
+uniform vec4 uMorph, uPhys, uPhys2;
 ${GLSL_COMMON}
+${GLSL_HOME}
 ${GLSL_FORMATION}
 ${GLSL_FORCES}
-
-float depthZ(float raw, vec2 xy, float rz) {
-  float d = uDepthA.y > 0.5 ? 1.0 - raw : raw;
-  float span = max(1e-4, uDepthB.x - uDepthA.w);
-  d = clamp((d - uDepthA.w) / span, 0.0, 1.0);
-  float r = length(xy);
-  float t = clamp((r - 0.4) / 0.8, 0.0, 1.0);
-  float att = 1.0 - uDepthB.z * t * t * (3.0 - 2.0 * t);
-  return (d - 0.5 + uDepthA.z) * uDepthA.x * att + (rz - 0.5) * uDepthB.y + uDepthB.w * 0.5 * r * r;
-}
-vec3 homeOf(vec4 pd, vec4 rr) {
-  vec2 xy = pd.xy * vec2(uXf2.y, uXf2.z);
-  float z = depthZ(pd.z, xy, rr.z);
-  return vec3(rot2(xy, uXf2.x), z) * uXf.w + uXf.xyz;
-}
 
 void main() {
   vec3 H = homeOf(aPos, aR);
@@ -157,45 +143,22 @@ uniform vec4 uCam;       // ortho(1)/persp(0), pixels per world unit, camera dis
 uniform vec2 uViewport;
 uniform float uTime, uSpacing, uFade;
 uniform vec4 uXf;        // layer position + scale
-uniform vec4 uAppA, uAppB, uAppC, uAppD, uAppE, uAppF;
+uniform vec4 uAppA, uAppE;
 uniform vec4 uMotA, uMotB, uMotC;
-uniform vec4 uDisp, uDispB, uDispC;
+uniform vec4 uDisp, uDispB;
 uniform vec4 uLightA, uLightB;
 uniform vec3 uLightColor;
 uniform vec4 uMorph;     // blend, colourFollow, depth strength, depth invert
 uniform vec4 uFog;       // amount, start, end, -
 uniform vec3 uFogColor;
-uniform vec3 uPal[${MAX_PALETTE}];
-uniform int uPalN;
-uniform vec3 uMono;
 ${GLSL_COMMON}
 ${GLSL_DEFORM}
+${GLSL_STYLE}
 
 out vec4 vColor;
 out vec4 vS0;   // shape, aspect, angle, softness
 out vec4 vS1;   // sharpness, glow, glowRadius, stretch
 out float vSeed;
-
-vec3 rgb2hsv(vec3 c) {
-  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
-  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-  float d = q.x - min(q.w, q.y);
-  float e = 1.0e-10;
-  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
-}
-vec3 hsv2rgb(vec3 c) {
-  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
-}
-vec3 paletteAt(float t) {
-  float x = clamp(t, 0.0, 1.0) * float(max(uPalN - 1, 0));
-  int i0 = int(floor(x));
-  int i1 = min(i0 + 1, max(uPalN - 1, 0));
-  return mix(uPal[i0], uPal[i1], fract(x));
-}
-float pingPong(float t) { return abs(fract(t * 0.5) * 2.0 - 1.0); }
 
 void main() {
   vec3 p = sPos.xyz;
@@ -276,33 +239,8 @@ void main() {
   float glowR = uAppD.y > 0.001 ? uAppD.z : 1.0;
   gl_PointSize = clamp(sprite * glowR, 1.0, 256.0);
 
-  // Colour
-  vec3 c = col.rgb;
-  float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  int mode = int(uAppC.y + 0.5);
-  float anim = uTime * uAppF.z;
-  float ca = uAppF.w;
-  float ph = ca * anim * 0.1;
-  if (mode != 0) {
-    vec3 mc = c;
-    if (mode == 1) mc = uMono * (0.25 + 0.75 * l0);
-    else if (mode == 2) mc = uPal[int(mod(floor(aN.z + 0.5), float(uPalN)))] * (0.55 + 0.6 * l0);
-    else if (mode == 3) mc = paletteAt(pingPong(clamp(0.5 + p.x / max(uDispC.x, 0.2) * 0.3 + p.y * 0.3, 0.0, 1.0) + ph));
-    else if (mode == 4) mc = uPal[min(int(floor(aR.y * float(uPalN))), uPalN - 1)] * (0.7 + 0.4 * l0);
-    else if (mode == 5) mc = paletteAt(pingPong(l0 + ph));
-    else if (mode == 6) mc = paletteAt(pingPong(depthRaw + ph));
-    else if (mode == 7) mc = paletteAt(pingPong(clamp(0.5 + p.x / max(uDispC.x, 0.2) * 0.5, 0.0, 1.0) + ph));
-    else if (mode == 8) { float L = max(2.0, uAppD.x); mc = floor(c * L + 0.5) / L; }
-    c = mix(c, mc, uAppC.w);
-  }
-  c *= 1.0 + (aR.y - 0.5) * uAppC.z * 0.8;
-  vec3 hsv = rgb2hsv(max(c, vec3(0.0)));
-  hsv.x = fract(hsv.x + uAppC.x + (aR.z - 0.5) * uAppC.z * 0.08 + (mode == 0 ? ca * fract(anim * 0.1 + l0 * 0.6) : 0.0));
-  c = hsv2rgb(hsv);
-  float lc = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(vec3(lc), c, uAppB.w);
-  c = (c - 0.5) * uAppB.z + 0.5;
-  c *= uAppB.y;
+  // Colour (shared with the emitter)
+  vec3 c = styleColor(col.rgb, aR.xyz, aN.z, depthRaw, p, uTime);
 
   // Lighting from the depth gradient (a relief normal), so a flat photo still catches light when it has depth.
   if (uLightA.x > 0.001) {
@@ -386,6 +324,200 @@ void main() {
   a *= vColor.a;
   if (a < 0.002) discard;
   fragColor = vec4(vColor.rgb * a * (1.0 + glow * 0.35), a);
+}
+`;
+
+/* ───────────────────────────── emitter (stateless, closed form) ───────────────────────────── */
+
+/**
+ * Emitted particles. Nothing is simulated: every launch point of the pool is born, flies and fades in a loop, and its
+ * position, size and opacity are closed-form functions of (point, time). That makes the stream infinite and loop-free,
+ * exactly scrubbable, identical in exports, and free of any per-frame CPU or buffer work.
+ *
+ *   uEm[0] = (style, life, lifeVariation, period)        uEm[6]  = (turbulence, turbulenceScale, jitter, streak)
+ *   uEm[1] = (wave, delay, ramp, prewarm)                uEm[7]  = (size, sizeStart, sizeEnd, sizeVariation)
+ *   uEm[2] = (intensity × formation gate, -, directionMode, reverse)   uEm[8] = (opacity, fadeIn, fadeOut, twinkle)
+ *   uEm[3] = (direction.xyz, spread)                     uEm[9]  = (tint.rgb, tintAmount)
+ *   uEm[4] = (reach, speedVariation, drag, gravity)      uEm[10] = (seed, is3d, 1, 0)
+ *   uEm[5] = (wind.xyz, swirl)
+ */
+export const EMIT_VS = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+in vec4 aPos; in vec4 aR; in vec4 aN; in vec4 aCol; in vec4 aE;
+
+uniform mat4 uViewProj;
+uniform vec4 uCam;
+uniform vec2 uViewport;
+uniform float uTime, uSpacing;
+uniform vec4 uAppA, uAppE;
+uniform vec4 uEm[11];
+${GLSL_COMMON}
+${GLSL_HOME}
+${GLSL_DEFORM}
+${GLSL_STYLE}
+
+out vec4 vColor;
+out vec4 vS0;
+out vec4 vS1;
+out float vSeed;
+
+float h13(float a, float b, float c) { return hash13(vec3(a, b, c)); }
+
+void cull() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  gl_PointSize = 0.0;
+  vColor = vec4(0.0); vS0 = vec4(0.0); vS1 = vec4(0.0); vSeed = 0.0;
+}
+
+void main() {
+  vec4 E0 = uEm[0], E1 = uEm[1], E2 = uEm[2], E3 = uEm[3], E4 = uEm[4], E5 = uEm[5];
+  vec4 E6 = uEm[6], E7 = uEm[7], E8 = uEm[8], E9 = uEm[9], E10 = uEm[10];
+  float id = float(gl_VertexID);
+  float seed = E10.x;
+  bool m3 = E10.y > 0.5;
+  int style = int(E0.x + 0.5);
+  bool prewarm = E1.w > 0.5;
+  bool reverse = E2.w > 0.5;
+
+  // Intensity is a live, smooth threshold against a per-point random number: lowering it thins the stream without popping.
+  float ig = smoothstep(aR.z * 0.85, aR.z * 0.85 + 0.15, E2.x);
+  if (ig < 0.002) { cull(); return; }
+
+  vec3 H = homeOf(aPos, aR);
+
+  // Timing: every point repeats with period 'cyc'; its phase decides when in the cycle it is born.
+  float lv = clamp(E0.z, 0.0, 1.0);
+  float Li = max(0.05, E0.y * (1.0 - 0.6 * lv + 1.2 * lv * aR.y));
+  float period = max(E0.w, 0.05);
+  float cyc = style == 0 ? Li : max(period, Li);
+  float tt = uTime - (prewarm ? 0.0 : E1.y);
+  float aspect = max(uDispC.x, 0.05);
+  float ph;
+  if (style == 0) {
+    ph = aR.x * cyc;
+  } else if (style == 1) {
+    ph = aR.x * 0.1 * period;
+  } else if (style == 2) {
+    vec2 d2 = E3.xy;
+    float dl = length(d2);
+    d2 = dl > 1e-4 ? d2 / dl : vec2(1.0, 0.0);
+    float L = max(0.2, abs(aspect * d2.x) + abs(d2.y)) * uXf.w;
+    float f = clamp(dot(H.xy - uXf.xy, d2) / L * 0.5 + 0.5, 0.0, 1.0);
+    ph = (f * E1.x + aR.x * 0.05) * period;
+  } else {
+    float R = length(vec2(aspect, 1.0)) * uXf.w;
+    float f = clamp(length(H.xy - uXf.xy) / R, 0.0, 1.0);
+    ph = (f * E1.x + aR.x * 0.03) * period;
+  }
+  float x = (tt - ph) / cyc;
+  float k = floor(x);
+  float age = (x - k) * cyc;
+  float a = age / Li;
+  if (age >= Li || (!prewarm && k < 0.0)) { cull(); return; }
+
+  // Growth: whether this particular birth happens is decided at birth time, so a particle never pops in or out mid-flight.
+  float birth = ph + k * cyc;
+  float admit = (prewarm || E1.z <= 1e-3) ? 1.0 : smoothstep(0.0, 1.0, birth / E1.z);
+  float gate = h13(id, k, seed + 29.3);
+  if (gate >= admit) { cull(); return; }
+
+  vec4 cr = vec4(h13(id, k, seed + 1.3), h13(id, k, seed + 7.9), h13(id, k, seed + 13.1), h13(id, k, seed + 19.7));
+  vec3 jr = vec3(h13(id, k, seed + 37.1), h13(id, k, seed + 41.3), h13(id, k, seed + 43.7));
+
+  // Direction: a fixed angle, away from the image centre, or along the silhouette normal; then a cone around it.
+  int dm = int(E2.z + 0.5);
+  vec3 radial = vec3(H.xy - uXf.xy, m3 ? (H.z - uXf.z) * 0.6 : 0.0);
+  float rl = length(radial);
+  radial = rl > 1e-4 ? radial / rl : vec3(1.0, 0.0, 0.0);
+  vec3 base = E3.xyz;
+  if (dm == 1) {
+    base = radial;
+  } else if (dm == 2) {
+    vec3 nv = vec3(aE.xy, 0.0);
+    float nl = length(nv);
+    base = nl > 1e-4 ? nv / nl : radial;
+  }
+  float cone = E3.w;
+  vec3 dir;
+  if (m3) {
+    vec3 u0 = abs(base.z) < 0.9 ? normalize(cross(base, vec3(0.0, 0.0, 1.0))) : normalize(cross(base, vec3(0.0, 1.0, 0.0)));
+    vec3 v0 = cross(base, u0);
+    float cs = 1.0 - cr.x * (1.0 - cos(min(cone, PI)));
+    float sn = sqrt(max(0.0, 1.0 - cs * cs));
+    float phi = cr.y * TAU;
+    dir = base * cs + (u0 * cos(phi) + v0 * sin(phi)) * sn;
+  } else {
+    float da = (cr.x * 2.0 - 1.0) * cone;
+    vec2 d2 = rot2(base.xy, da);
+    float dl = length(d2);
+    dir = vec3(dl > 1e-4 ? d2 / dl : vec2(1.0, 0.0), 0.0);
+  }
+
+  // Path. 'aa' runs 0→1 along the flight, or 1→0 when the stream flows into the image.
+  float aa = reverse ? 1.0 - a : a;
+  float dr = E4.z;
+  float fly = abs(dr) < 0.02 ? aa : (1.0 - exp(-dr * aa)) / (1.0 - exp(-dr));
+  float sv = max(0.15, 1.0 + (cr.z * 2.0 - 1.0) * E4.y);
+  vec3 disp = dir * (E4.x * sv * fly);
+  float tA = aa * Li;
+  disp += E5.xyz * tA;
+  disp.y -= 0.5 * E4.w * tA * tA;
+  if (E6.x > 0.001) {
+    vec3 pw = H + disp;
+    vec3 q = vec3(pw.xy * E6.y, uTime * 0.25 + (m3 ? pw.z * E6.y : 0.0));
+    vec3 tv = (vnoise3(q + vec3(5.2, 1.3, 9.1)) - 0.5) * 2.0;
+    if (!m3) tv.z = 0.0;
+    disp += tv * (E6.x * E4.x * 0.35 * aa);
+  }
+  vec3 jit = (jr - 0.5) * 2.0 * E6.z;
+  if (!m3) jit.z = 0.0;
+  vec3 p = H + jit + disp;
+  if (abs(E5.w) > 1e-4) {
+    vec2 rel = p.xy - uXf.xy;
+    p.xy = uXf.xy + rot2(rel, E5.w * aa);
+  }
+  p = deformStack(p, aR.xyz, uTime);
+
+  gl_Position = uViewProj * vec4(p, 1.0);
+
+  // Size (pixels): relative to the image particles. uSpacing already grows when the level of detail thins the layer, and the pool thins with it.
+  float sizeLife = mix(E7.y, E7.z, smoothstep(0.0, 1.0, a));
+  float sW = uSpacing * aPos.w * uAppA.x * E7.x * sizeLife * max(0.05, 1.0 + (cr.w * 2.0 - 1.0) * E7.w);
+  float px = sW * uCam.y / (uCam.x > 0.5 ? 1.0 : max(gl_Position.w, 0.01));
+  float minPx = uAppA.z * uCam.w, maxPx = uAppA.w * uCam.w;
+  float eff = clamp(px, minPx, maxPx);
+  float energy = px < minPx ? clamp(px / max(minPx, 1e-3), 0.0, 1.0) : 1.0;
+
+  // Opacity over life: fade in, fade out (so every particle vanishes), twinkle.
+  float fi = max(E8.y, 1e-3), fo = max(E8.z, 1e-3);
+  float env = smoothstep(0.0, fi, a) * (1.0 - smoothstep(1.0 - fo, 1.0, a));
+  float tw = 1.0 - E8.w * (0.5 + 0.5 * sin(uTime * (3.0 + 6.0 * cr.w) + aR.x * 40.0));
+  float alpha = aCol.a * uAppB.x * E8.x * env * ig * tw * max(0.12, energy * energy);
+  if (alpha < 0.002) { cull(); return; }
+
+  float stretch = 0.0;
+  float angle = uAppE.z + uAppE.w * uTime * (0.4 + aR.z);
+  if (E6.w > 0.001) {
+    vec3 vd = dir * (reverse ? -1.0 : 1.0) + E5.xyz * 0.3;
+    vec4 c2 = uViewProj * vec4(p + vd * 0.04, 1.0);
+    vec2 sv2 = (c2.xy / c2.w - gl_Position.xy / gl_Position.w) * 0.5 * uViewport;
+    float spd = length(sv2);
+    if (spd > 1e-3) {
+      angle = atan(-sv2.y, sv2.x);
+      stretch = E6.w * 3.5 * clamp(spd * 0.15, 0.0, 1.0);
+    }
+  }
+  float sprite = eff * (1.0 + stretch);
+  float glowR = uAppD.y > 0.001 ? uAppD.z : 1.0;
+  gl_PointSize = clamp(sprite * glowR, 1.0, 256.0);
+
+  vec3 c = styleColor(aCol.rgb, aR.xyz, aN.z, aPos.z, p, uTime);
+  c = mix(c, E9.rgb, clamp(E9.w * smoothstep(0.0, 1.0, a), 0.0, 1.0));
+  vColor = vec4(max(c, vec3(0.0)), alpha);
+  vS0 = vec4(uAppE.x, uAppE.y, angle, uAppF.x);
+  vS1 = vec4(uAppF.y, uAppD.y, glowR, stretch);
+  vSeed = aR.x;
 }
 `;
 

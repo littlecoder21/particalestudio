@@ -116,8 +116,8 @@ async function test(name: string, fn: () => Promise<void>) {
 const expect = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 
 /** Fixed-step capture of a mounted player (mirrors T.referenceFrame in entry.ts). */
-async function exportedFrame(page: any) {
-  return page.evaluate(async () => {
+async function exportedFrame(page: any, clock = 0) {
+  return page.evaluate(async (clock: number) => {
     const p = (window as any).__ipsPlayers?.[0] ?? (window as any).__player;
     await p.ready;
     const rt = p.runtime;
@@ -125,7 +125,7 @@ async function exportedFrame(page: any) {
     await new Promise((r) => setTimeout(r, 100));
     rt.playback.seek(0);
     rt.bake();
-    rt.clock = 0;
+    rt.clock = clock;
     for (let i = 0; i < 6; i++) rt.advance(1 / 60, { fraction: 1 });
     const img = rt.capture({ transparent: false });
     let h = 2166136261;
@@ -136,7 +136,7 @@ async function exportedFrame(page: any) {
     let lit = 0;
     for (let i = 0; i < img.data.length; i += 4) if (img.data[i] + img.data[i + 1] + img.data[i + 2] > 90) lit++;
     return { hash: h, width: img.width, height: img.height, small, lit: lit / (img.data.length / 4), canvasW: p.canvas.width, canvasH: p.canvas.height };
-  });
+  }, clock);
 }
 
 function meanAbsDiff(a: number[], b: number[]): number {
@@ -167,6 +167,26 @@ await test("standalone HTML: mounts, draws, and matches the editor's picture for
   expect(got.lit > 0.03, `the exported page drew almost nothing (lit ${got.lit})`);
   expect(got.width === reference.width && got.height === reference.height, "capture size differs");
   expect(diff < 0.5, `exported picture differs from the editor's (mean diff ${diff})`);
+  expect(logs.length === 0, `console errors: ${logs.join(" | ")}`);
+  await page.close();
+});
+
+await test("standalone HTML: the emitted dust (grown stream) is pixel-identical to the editor's at a fixed time and absent at the start", async () => {
+  expect(exported.layers[0].emitter.enabled, "the test project must have an emitter");
+  const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+  const logs: string[] = [];
+  logsOf(page, logs);
+  await page.goto(`${base}/standalone.html`);
+  await page.waitForFunction(() => (window as any).__ipsPlayers?.length === 1, null, { timeout: 20000 });
+  const start = await exportedFrame(page, 0);
+  const grown = await exportedFrame(page, 7);
+  await page.screenshot({ path: join(outDir, "export-standalone-emitting.png") });
+  const refGrown = await refPage.evaluate(([json, w, h, c]: [string, number, number, number]) => (window as any).T.referenceFrame(json, w, h, c), [projectJson, grown.canvasW, grown.canvasH, 7]);
+  const grownDiff = meanAbsDiff(grown.small, refGrown.small);
+  const growth = meanAbsDiff(start.small, grown.small);
+  console.log(`      emitting frame: mean abs diff vs editor ${grownDiff.toFixed(4)}/255, identical hash: ${grown.hash === refGrown.hash}, change from the clean start ${growth.toFixed(2)}/255`);
+  expect(growth > 1.5, `the dust never appeared (change from the clean start ${growth})`);
+  expect(grownDiff < 0.5, `emitting frame differs from the editor's (mean diff ${grownDiff})`);
   expect(logs.length === 0, `console errors: ${logs.join(" | ")}`);
   await page.close();
 });

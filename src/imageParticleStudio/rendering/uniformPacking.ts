@@ -2,8 +2,9 @@
  * Packs project objects into the flat Float32Arrays the shaders read. Pure functions over preallocated arrays: nothing is
  * allocated per frame and everything is testable in Node.
  */
-import { DEFORMER_TYPES, FORCE_TYPES, INTERACTION_MODES } from "../core/types";
-import type { Deformer, ForceField, InteractionMode } from "../core/types";
+import { DEFORMER_TYPES, EMIT_DIRECTIONS, EMIT_STYLES, FORCE_TYPES, INTERACTION_MODES } from "../core/types";
+import type { Deformer, Emitter, ForceField, InteractionMode } from "../core/types";
+import { emitterDirection } from "../core/emitter";
 import { MAX_BURSTS, MAX_DEFORMERS, MAX_FORCES, MAX_PALETTE, MAX_POINTERS } from "./shaderChunks";
 
 export const DEFORMER_ID: Record<string, number> = Object.fromEntries(DEFORMER_TYPES.map((t, i) => [t, i]));
@@ -51,6 +52,47 @@ export function packForces(list: readonly ForceField[], out: ForcePack): void {
     n++;
   }
   out.n = n;
+}
+
+/** Number of vec4 uniforms the emitter shader reads (`uEm[]`). */
+export const EMIT_UNIFORM_VEC4 = 11;
+export const createEmitterPack = (): Float32Array => new Float32Array(EMIT_UNIFORM_VEC4 * 4);
+
+export interface EmitterPackOptions {
+  is3d: boolean;
+  /** Layer formation progress 0..1: dust only streams once the image has (mostly) formed. */
+  formation: number;
+  /** Pool seed (the layer's sampling seed). */
+  seed: number;
+}
+
+const smooth01 = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Packs an emitter into the layout documented at EMIT_VS (see shaders.ts):
+ * 0 (style, life, lifeVariation, period) · 1 (wave, delay, ramp, prewarm) · 2 (intensity, -, directionMode, reverse) ·
+ * 3 (direction.xyz, spread) · 4 (reach, speedVariation, drag, gravity) · 5 (wind.xyz, swirl) · 6 (turbulence, scale, jitter, streak) ·
+ * 7 (size, start, end, variation) · 8 (opacity, fadeIn, fadeOut, twinkle) · 9 (tint.rgb, tintAmount) · 10 (seed, is3d, -, -).
+ */
+export function packEmitter(e: Emitter, o: EmitterPackOptions, out: Float32Array): void {
+  const set = (i: number, a: number, b: number, c: number, d: number) => { out[i * 4] = a; out[i * 4 + 1] = b; out[i * 4 + 2] = c; out[i * 4 + 3] = d; };
+  const dir = emitterDirection(e, o.is3d);
+  const tint = parseColor(e.tint, [1, 1, 1]);
+  const gate = o.formation >= 0.999 ? 1 : smooth01(0.5, 1, o.formation);
+  set(0, Math.max(0, EMIT_STYLES.indexOf(e.style)), e.life, e.lifeVariation, e.period);
+  set(1, e.wave, e.delay, e.ramp, e.prewarm ? 1 : 0);
+  set(2, Math.min(1, Math.max(0, e.intensity)) * gate, 0, Math.max(0, EMIT_DIRECTIONS.indexOf(e.direction)), e.reverse ? 1 : 0);
+  set(3, dir[0], dir[1], dir[2], Math.min(Math.PI, Math.max(0, e.spread)));
+  set(4, e.reach, e.speedVariation, e.drag, e.gravity);
+  set(5, e.wind[0], e.wind[1], o.is3d ? e.wind[2] : 0, e.swirl);
+  set(6, e.turbulence, e.turbulenceScale, e.jitter, e.streak);
+  set(7, e.size, e.sizeStart, e.sizeEnd, e.sizeVariation);
+  set(8, e.opacity, e.fadeIn, e.fadeOut, e.twinkle);
+  set(9, tint[0], tint[1], tint[2], e.tintAmount);
+  set(10, (Math.abs(o.seed) % 997) + 0.37, o.is3d ? 1 : 0, 1, 0);
 }
 
 /** Pointer state as the simulation shader reads it. Filled by interaction/PointerInteraction. */

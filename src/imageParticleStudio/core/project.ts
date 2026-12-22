@@ -4,14 +4,14 @@ import {
 } from "./defaults";
 import { deformerParam, forceParam, globalParam, layerParam, readParam, resolveParam } from "./params";
 import {
-  COLOR_MODES, DEFORMER_TYPES, DEPTH_METHODS, FORCE_TYPES, FORMATION_MODES, INTERACTION_MODES, MORPH_MAPPINGS, MORPH_PATHS, SCATTER_SHAPES, SHAPES, STAGGER_BY,
+  COLOR_MODES, DEFORMER_TYPES, DEPTH_METHODS, EMIT_BLENDS, EMIT_DIRECTIONS, EMIT_SOURCES, EMIT_STYLES, FORCE_TYPES, FORMATION_MODES, INTERACTION_MODES, MORPH_MAPPINGS, MORPH_PATHS, SCATTER_SHAPES, SHAPES, STAGGER_BY,
   TRIGGER_ACTIONS, TRIGGER_EVENTS,
 } from "./types";
 import type { AnimLayer, ImageAsset, ImageProject, Keyframe, Layer, Track, Trigger, Vec3 } from "./types";
 import { EASING_NAMES, isEasing } from "../animation/easing";
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const COLOR_KEYS = new Set(["mono", "color", "color2", "hazeColor", "fogColor"]);
+const COLOR_KEYS = new Set(["mono", "color", "color2", "hazeColor", "fogColor", "tint"]);
 const BIG = 1e6;
 
 /** Allowed string values, by path relative to the object being normalised. */
@@ -25,6 +25,10 @@ const ENUMS: Record<string, readonly string[]> = {
   "formation.staggerBy": STAGGER_BY,
   "formation.scatterShape": SCATTER_SHAPES,
   "formation.easing": EASING_NAMES,
+  "emitter.style": EMIT_STYLES,
+  "emitter.direction": EMIT_DIRECTIONS,
+  "emitter.source": EMIT_SOURCES,
+  "emitter.blend": EMIT_BLENDS,
   "morph.mapping": MORPH_MAPPINGS,
   "morph.path": MORPH_PATHS,
 };

@@ -1,5 +1,5 @@
 import type {
-  Appearance, BackgroundConfig, CameraConfig, DepthConfig, Deformer, DeformerType, EnvironmentConfig, ForceField, ForceType, Formation,
+  Appearance, BackgroundConfig, CameraConfig, DepthConfig, Deformer, DeformerType, Emitter, EnvironmentConfig, ForceField, ForceType, Formation,
   ImageProject, InteractionConfig, Layer, LightConfig, MicroMotion, MorphConfig, PhysicsConfig, RenderConfig, SamplingConfig, TimelineConfig,
 } from "./types";
 
@@ -76,6 +76,18 @@ export function defaultForce(type: ForceType = "wind"): ForceField {
   };
 }
 
+/** Off by default, so existing projects and presets render exactly as before. The values describe a gentle dust stream towards the left. */
+export function defaultEmitter(): Emitter {
+  return {
+    enabled: false, style: "stream", life: 3.2, lifeVariation: 0.35, period: 4, wave: 0.6, delay: 0.4, ramp: 2.5, prewarm: false, intensity: 1,
+    count: 60_000, source: "edge", facing: 0.6, jitter: 0.012,
+    direction: "angle", angle: Math.PI, elevation: 0, spread: 0.5, reverse: false,
+    reach: 1.4, speedVariation: 0.5, drag: 1.2, wind: [0, 0, 0], gravity: 0, turbulence: 0.25, turbulenceScale: 1.6, swirl: 0,
+    size: 1, sizeStart: 0.9, sizeEnd: 0.4, sizeVariation: 0.4, opacity: 0.9, fadeIn: 0.1, fadeOut: 0.55, streak: 0, twinkle: 0,
+    tint: "#ffffff", tintAmount: 0, blend: "layer",
+  };
+}
+
 export function defaultMorph(): MorphConfig {
   return { mapping: "spatial", path: "direct", position: 0, artistic: 0.5, colorFollow: 1 };
 }
@@ -103,7 +115,7 @@ export function defaultEnvironment(): EnvironmentConfig {
     ambientCount: 8000, ambientSize: 0.9, ambientOpacity: 0.5, ambientSpread: 1.1, ambientDrift: 0.3,
     backgroundCount: 0, backgroundOpacity: 0.25,
     streamCount: 0, streamSpeed: 0.6, streamAngle: 0, streamLength: 1,
-    dispersion: { amount: 0.55, angle: 3.14159, spread: 0.55, start: 0.55, edgeBias: 0.6, noise: 0.5, fade: 0.55, distance: 0.9 },
+    dispersion: { amount: 0, angle: 3.14159, spread: 0.55, start: 0.55, edgeBias: 0.6, noise: 0.5, fade: 0.55, distance: 0.9 },
     movementIntensity: 1, haze: 0, hazeColor: "#9db4d8", grain: 0, fog: 0, fogColor: "#0b0e14", scattering: 0,
     bloom: 0, bloomThreshold: 0.55, bloomRadius: 1, blur: 0, trails: 0, vignette: 0,
   };
@@ -126,7 +138,7 @@ export function makeLayer(name: string, assets: string[]): Layer {
     id: newId("ly"), name, visible: true, locked: false, opacity: 1, group: "", assets,
     transform: { x: 0, y: 0, z: 0, scale: 1, rotation: 0, flipX: false, flipY: false },
     sampling: defaultSampling(), depth: defaultDepth(), appearance: defaultAppearance(), motion: defaultMotion(), formation: defaultFormation(),
-    deformers: [], morph: defaultMorph(),
+    deformers: [], morph: defaultMorph(), emitter: defaultEmitter(),
   };
 }
 
