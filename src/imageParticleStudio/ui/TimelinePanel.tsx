@@ -113,7 +113,9 @@ export function TimelinePanel() {
         <output className="ips-time">{fmtTime(time)} / {fmtTime(tl.duration)}</output>
         <Select value={tl.loop} options={[{ value: "none", label: "Play once" }, { value: "loop", label: "Loop" }, { value: "pingpong", label: "Ping-pong" }]} onChange={(v) => store.setValue("timeline.loop", v)} />
         <label className="ips-inline"><span>Length</span><input type="number" min={0.5} max={600} step={0.5} value={tl.duration} onChange={(e) => store.setValue("timeline.duration", Math.min(600, Math.max(0.5, Number(e.target.value) || 1)), "tl-duration")} /></label>
-        <label className="ips-inline"><span>Zoom</span><input type="range" min={30} max={320} value={px} onChange={(e) => setPx(Number(e.target.value))} /></label>
+        <div className="ips-inline">
+          <Range label="Zoom" value={px} min={30} max={320} step={1} onChange={setPx} />
+        </div>
         <button type="button" className="s3-btn" onClick={() => store.update((p) => addAnimLayer(p))}>＋ Animation layer</button>
       </div>
 

@@ -1,12 +1,74 @@
-import type { ReactNode } from "react";
+import { useRef } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type { PaletteStop } from "./types";
 
 export function Range({ label, value, min, max, step, onChange, hint, fmt }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; hint?: string; fmt?: (v: number) => string }) {
   const shown = fmt ? fmt(value) : Math.abs(step) >= 1 ? String(Math.round(value)) : value.toFixed(step < 0.01 ? 3 : 2);
+  const touchGesture = useRef<{ id: number; x: number; y: number; mode: "pending" | "adjust" | "scroll" }>();
+  const suppressTouchChangeUntil = useRef(0);
+
+  const touchValue = (input: HTMLInputElement, clientX: number) => {
+    const rect = input.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+    const raw = min + ratio * (max - min);
+    const steps = step > 0 ? Math.round((raw - min) / step) : 0;
+    return Math.min(max, Math.max(min, min + steps * step));
+  };
+
+  const onTouchPointerDown = (e: ReactPointerEvent<HTMLInputElement>) => {
+    if (e.pointerType !== "touch") return;
+    suppressTouchChangeUntil.current = Date.now() + 800;
+    touchGesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: "pending" };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  };
+
+  const onTouchPointerMove = (e: ReactPointerEvent<HTMLInputElement>) => {
+    const gesture = touchGesture.current;
+    if (e.pointerType !== "touch" || !gesture || gesture.id !== e.pointerId) return;
+    const dx = e.clientX - gesture.x;
+    const dy = e.clientY - gesture.y;
+    if (gesture.mode === "pending" && Math.max(Math.abs(dx), Math.abs(dy)) >= 10) {
+      gesture.mode = Math.abs(dy) > Math.abs(dx) ? "scroll" : "adjust";
+    }
+    if (gesture.mode === "adjust") {
+      suppressTouchChangeUntil.current = Date.now() + 800;
+      e.preventDefault();
+      onChange(touchValue(e.currentTarget, e.clientX));
+    }
+  };
+
+  const endTouchPointer = (e: ReactPointerEvent<HTMLInputElement>) => {
+    const gesture = touchGesture.current;
+    if (e.pointerType !== "touch" || !gesture || gesture.id !== e.pointerId) return;
+    if (gesture.mode === "pending") onChange(touchValue(e.currentTarget, e.clientX));
+    suppressTouchChangeUntil.current = Date.now() + 800;
+    touchGesture.current = undefined;
+  };
+
   return (
     <label className="s3-range" title={hint}>
       <span className="s3-row"><span>{label}</span><output>{shown}</output></span>
-      <input type="range" min={min} max={max} step={step} value={Number.isFinite(value) ? value : min} onChange={(e) => onChange(Number(e.target.value))} />
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={Number.isFinite(value) ? value : min}
+        style={{ touchAction: "pan-y" }}
+        onPointerDown={onTouchPointerDown}
+        onPointerMove={onTouchPointerMove}
+        onPointerUp={endTouchPointer}
+        onPointerCancel={(e) => {
+          if (e.pointerType === "touch") {
+            suppressTouchChangeUntil.current = Date.now() + 800;
+            touchGesture.current = undefined;
+          }
+        }}
+        onChange={(e) => {
+          if (Date.now() >= suppressTouchChangeUntil.current) onChange(Number(e.target.value));
+        }}
+      />
     </label>
   );
 }

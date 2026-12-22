@@ -5,7 +5,7 @@ import { hasDepthProvider } from "../image/DepthEstimator";
 import { loadImageAsset, rasterizeShape, rasterizeText, SHAPE_KINDS } from "../image/ImageLoader";
 import { moveAssetInLayer, removeAssetFromLayer, setDepthMap, setStudioMode } from "../state/operations";
 import { setIn } from "../state/ProjectStore";
-import { FileButton, LN, LP, LSelect, LToggle, Section, Segmented, Select, TextField, titleCase } from "./controls";
+import { FileButton, LN, LP, LSelect, LToggle, Range, Section, Segmented, Select, TextField, titleCase } from "./controls";
 import { useStudio } from "./context";
 
 export const BACKGROUND_MODES = [
@@ -107,11 +107,15 @@ export function ConversionTab() {
   return (
     <>
       <Section title="Particles">
-        <label className="s3-range">
-          <span className="s3-row"><span>Particle count</span><output>{s.count.toLocaleString("en-US")}</output></span>
-          <input type="range" min={0} max={1000} step={1} value={Math.round(Math.log(s.count / 500) / Math.log(4000) * 1000)}
-            onChange={(e) => setLayer("sampling.count", Math.round(500 * Math.pow(4000, Number(e.target.value) / 1000) / 500) * 500)} />
-        </label>
+        <Range
+          label="Particle count"
+          value={Math.round(Math.log(s.count / 500) / Math.log(4000) * 1000)}
+          min={0}
+          max={1000}
+          step={1}
+          fmt={() => s.count.toLocaleString("en-US")}
+          onChange={(v) => setLayer("sampling.count", Math.round(500 * Math.pow(4000, v / 1000) / 500) * 500)}
+        />
         <div className="s3-chips">
           {COUNT_STEPS.map((n) => (
             <button key={n} type="button" className={`ips-chip${s.count === n ? " on" : ""}`} onClick={() => setLayer("sampling.count", n)}>{n >= 1_000_000 ? `${n / 1_000_000}M` : `${n / 1000}k`}</button>
