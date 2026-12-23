@@ -21,9 +21,10 @@ import {
 } from "../state/persistence";
 import type { StudioPrefs, SyncStorage } from "../state/persistence";
 import { WorkerSampler } from "../workers/workerBackend";
+import { AreaOverlay } from "./AreaOverlay";
 import { FileButton, Segmented, Select } from "./controls";
 import { StudioContext } from "./context";
-import type { StudioApi, ToastKind } from "./context";
+import type { AreaTarget, StudioApi, ToastKind } from "./context";
 import { ExportDialog } from "./ExportDialog";
 import { Inspector } from "./Inspector";
 import { LayersPanel } from "./LayersPanel";
@@ -74,6 +75,8 @@ export default function ImageParticleStudio({ active, modeSwitch }: Props) {
   const [dragging, setDragging] = useState(false);
   const [lastPreset, setLastPreset] = useState("");
   const [playing, setPlaying] = useState(false);
+  const [areaEdit, setAreaEdit] = useState<AreaTarget | null>(null);
+  const [areaBar, setAreaBar] = useState<HTMLDivElement | null>(null);
 
   const setPrefs = useCallback((patch: Partial<StudioPrefs>) => {
     setPrefsState((p) => { const next = { ...p, ...patch }; savePrefs(storage(), next); return next; });
@@ -204,8 +207,8 @@ export default function ImageParticleStudio({ active, modeSwitch }: Props) {
     store, project, layer, runtime: () => rtRef.current, prefs, setPrefs,
     setLayer: (rel, value) => { if (layer) store.setLayerValue(layer.id, rel, value); },
     setGlobal: (path, value) => store.setValue(path, value),
-    notify, addAsset, importFiles, layerStates, busy,
-  }), [store, project, layer, prefs, setPrefs, notify, addAsset, importFiles, layerStates, busy]);
+    notify, addAsset, importFiles, layerStates, busy, areaEdit, setAreaEdit,
+  }), [store, project, layer, prefs, setPrefs, notify, addAsset, importFiles, layerStates, busy, areaEdit]);
 
   /* ───────────────────────────── paste, drop, keyboard ───────────────────────────── */
 
@@ -318,11 +321,13 @@ export default function ImageParticleStudio({ active, modeSwitch }: Props) {
         <div className="ips-main">
           <LayersPanel />
           <section className="ips-center">
+            <div ref={setAreaBar} />
             <div ref={viewRef} className={`ips-view${dragging ? " drop" : ""}`}
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
               <canvas ref={canvasRef} className="ips-canvas" style={{ touchAction: "none" }} aria-label="Particle viewport" />
               <Gizmos />
               <Hud />
+              <AreaOverlay barHost={areaBar} />
               <EmptyState onSample={() => addAsset(makeDemoAsset(), "layer")} />
               {(sampling || busy) && <div className="ips-chip-busy" role="status">{busy || "Sampling image…"}</div>}
               {glError && <div className="ips-glerror" role="alert"><b>Can't start the particle engine</b><p>{glError}</p><p>Image Particle Studio needs a browser with WebGL2 (Chrome, Edge, Firefox, Safari 15+). Check that hardware acceleration is enabled.</p></div>}

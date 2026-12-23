@@ -6,8 +6,9 @@
  * particles applies the deformer stack, dispersion, micro-motion, colour and lighting, so there are no per-frame CPU loops
  * over particles. The scene is drawn into an offscreen target and composited with the post-processing chain.
  */
-import { FORMATION_MODES, SCATTER_SHAPES, STAGGER_BY } from "../core/types";
-import type { ImageProject, Layer } from "../core/types";
+import { DISPERSE_STYLES, FORMATION_MODES, SCATTER_SHAPES, STAGGER_BY } from "../core/types";
+import type { AreaMask, ImageProject, Layer } from "../core/types";
+import { areaKey, bakeArea } from "../core/area";
 import { easingId } from "../animation/easing";
 import { STATIC_STRIDE, packStatic } from "../core/ParticleBuffer";
 import type { ParticleBuffer } from "../core/ParticleBuffer";
@@ -52,6 +53,8 @@ export interface FrameStats { particles: number; layers: number; passes: number 
 
 const SIM_STRIDE_BYTES = 32;
 const STATIC_BYTES = STATIC_STRIDE * 4;
+/** Side of the baked area-mask texture. */
+const AREA_TEXTURE = 128;
 const ATTRIBS = { aPos: 0, aR: 1, aN: 2, aCol: 3, bPos: 4, bR: 5, bN: 6, bCol: 7, sPos: 8, sVel: 9, aE: 10 };
 
 interface GpuLayer {
@@ -106,6 +109,8 @@ export class ImageRenderer {
   private emitters = new Map<string, GpuEmitter>();
   private shapeTextures = new Map<string, WebGLTexture>();
   private shapeLoading = new Set<string>();
+  /** Per layer: the dispersion area baked to a small texture (rebuilt only when the mask or the image shape changes). */
+  private areaTextures = new Map<string, { key: string; tex: WebGLTexture }>();
   private whiteTex: WebGLTexture;
   private dpr = 1;
   private cssW = 1; private cssH = 1;
@@ -154,6 +159,8 @@ export class ImageRenderer {
   hasLayer(id: string): boolean { return this.layers.has(id); }
   layerSlot(id: string): number | undefined { return this.layers.get(id)?.slotBase; }
   layerCount(id: string): number { return this.layers.get(id)?.n ?? 0; }
+  /** Width / height of the picture a layer's particles were sampled from (undefined until it has been sampled). */
+  layerAspect(id: string): number | undefined { return this.layers.get(id)?.aspect; }
   layerMean(id: string): [number, number, number] | undefined { return this.layers.get(id)?.mean; }
 
   private upload(buffer: WebGLBuffer, color: WebGLBuffer, b: ParticleBuffer): void {
@@ -245,7 +252,33 @@ export class ImageRenderer {
     this.buildVaos(l);
   }
 
+  private areaTexture(id: string, area: AreaMask, aspect: number): WebGLTexture {
+    const gl = this.gl;
+    const key = `${areaKey(area)}@${aspect.toFixed(3)}`;
+    let entry = this.areaTextures.get(id);
+    if (entry?.key === key) return entry.tex;
+    if (!entry) {
+      const tex = gl.createTexture();
+      if (!tex) return this.whiteTex;
+      entry = { key: "", tex };
+      this.areaTextures.set(id, entry);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
+    }
+    entry.key = key;
+    gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, AREA_TEXTURE, AREA_TEXTURE, 0, gl.RED, gl.UNSIGNED_BYTE, bakeArea(area, aspect, AREA_TEXTURE));
+    return entry.tex;
+  }
+
+  private dropAreaTexture(id: string): void {
+    const entry = this.areaTextures.get(id);
+    if (entry) this.gl.deleteTexture(entry.tex);
+    this.areaTextures.delete(id);
+  }
+
   removeLayer(id: string): void {
+    this.dropAreaTexture(id);
     const l = this.layers.get(id);
     if (!l) return;
     const gl = this.gl;
@@ -561,6 +594,8 @@ export class ImageRenderer {
     p.f4("uMotB", mo.oscillation, mo.drift, mo.random, mo.noise);
     p.f4("uMotC", mo.depthMovement, mo.breathing, 0, 0);
     p.f4("uDisp", disp.amount, disp.angle, disp.spread, disp.start);
+    p.f4("uDispD", disp.animate ? 1 : 0, Math.max(0, DISPERSE_STYLES.indexOf(disp.style)), disp.cycle, disp.wave);
+    p.f4("uDispE", disp.delay, disp.ramp, disp.gather ? 1 : 0, disp.area.shape === "all" ? 0 : 1);
     p.f4("uDispB", disp.edgeBias, disp.noise, disp.fade, disp.distance);
     p.f4("uDispC", l.aspect, m3 ? 1 : 0, leadAspect, 0);
     const lv = lightVector(light.azimuth, light.elevation);
@@ -591,6 +626,11 @@ export class ImageRenderer {
     const gl = this.gl;
     const p = this.draw.use();
     this.setLookUniforms(p, l, L, P, frame, sw, sh, leadAspect);
+    const disp = P.environment.dispersion;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, disp.amount > 0.001 && disp.area.shape !== "all" ? this.areaTexture(L.id, disp.area, l.aspect) : this.whiteTex);
+    p.i1("uAreaTex", 1);
+    gl.activeTexture(gl.TEXTURE0);
     if (L.appearance.blend === "additive") gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(l.drawVao[l.cur]);
     gl.drawArrays(gl.POINTS, 0, l.active);
@@ -644,6 +684,7 @@ export class ImageRenderer {
     for (const id of [...this.layers.keys()]) this.removeLayer(id);
     for (const id of [...this.emitters.keys()]) this.setEmitterPool(id, null, "");
     for (const t of this.shapeTextures.values()) gl.deleteTexture(t);
+    for (const id of [...this.areaTextures.keys()]) this.dropAreaTexture(id);
     gl.deleteTexture(this.whiteTex);
     this.post.dispose();
     this.sim.dispose(); this.draw.dispose(); this.field.dispose(); this.emit.dispose();

@@ -6,7 +6,7 @@ import type { EasingName } from "../animation/easing";
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends (infer U)[] ? U[] : T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
-export type PresetCategory = "Emission" | "Image Reconstruction" | "Atmospheric" | "Formation" | "Disintegration" | "Deformation" | "3D" | "Interaction" | "Morph" | "Custom";
+export type PresetCategory = "Emission" | "Dispersion" | "Image Reconstruction" | "Atmospheric" | "Formation" | "Disintegration" | "Deformation" | "3D" | "Interaction" | "Morph" | "Custom";
 
 /** One keyframe of a preset animation: [time seconds, value, easing]. */
 export type PresetKey = [number, number, EasingName?];

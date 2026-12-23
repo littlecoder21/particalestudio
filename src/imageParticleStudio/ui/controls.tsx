@@ -21,12 +21,12 @@ export function LP({ path, label, hint, fmt }: { path: string; label?: string; h
 }
 
 /** A slider bound to a registered project-wide parameter ("environment.bloom"). */
-export function GP({ path, label, hint }: { path: string; label?: string; hint?: string }) {
+export function GP({ path, label, hint, fmt }: { path: string; label?: string; hint?: string; fmt?: (v: number) => string }) {
   const { project, setGlobal } = useStudio();
   const def = globalParam(path);
   const value = getIn(project, path);
   if (!def || typeof value !== "number") return null;
-  return <Range label={label ?? def.label} value={value} min={def.min} max={def.max} step={def.step} hint={hint} fmt={fmtOf(def)} onChange={(v) => setGlobal(path, v)} />;
+  return <Range label={label ?? def.label} value={value} min={def.min} max={def.max} step={def.step} hint={hint} fmt={fmt ?? fmtOf(def)} onChange={(v) => setGlobal(path, v)} />;
 }
 
 /** Layer toggle / select / colour helpers. */

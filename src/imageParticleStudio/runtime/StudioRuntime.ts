@@ -75,6 +75,8 @@ export class StudioRuntime {
   private wanted = new Map<string, string>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private emitTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Settings that produced no launch points (an area with nothing in it), so they are not rebuilt on every edit. */
+  private emptyPools = new Map<string, string>();
   private generation = new Map<string, number>();
   private pendingLayers = new Set<string>();
   private raf = 0;
@@ -155,6 +157,7 @@ export class StudioRuntime {
     const et = this.emitTimers.get(id);
     if (et) clearTimeout(et);
     this.emitTimers.delete(id);
+    this.emptyPools.delete(id);
     this.renderer.removeLayer(id);
     this.checkReady();
   }
@@ -210,11 +213,12 @@ export class StudioRuntime {
     const pending = this.emitTimers.get(id);
     if (!layer || !layer.emitter.enabled || !chain) {
       if (pending) { clearTimeout(pending); this.emitTimers.delete(id); }
+      this.emptyPools.delete(id);
       if (this.renderer.emitterKey(id) !== undefined) this.renderer.setEmitterPool(id, null, "");
       return;
     }
     const key = this.emitterKeyOf(layer, chain);
-    if (this.renderer.emitterKey(id) === key && !pending) return;
+    if ((this.renderer.emitterKey(id) === key || this.emptyPools.get(id) === key) && !pending) return;
     if (pending) clearTimeout(pending);
     const run = () => {
       this.emitTimers.delete(id);
@@ -227,6 +231,7 @@ export class StudioRuntime {
       const buffer = ch.buffers[Math.min(slot, ch.buffers.length - 1)];
       const pool = buffer ? buildEmitterPool(buffer, cur.emitter, cur.sampling.seed) : null;
       this.renderer.setEmitterPool(id, pool, k);
+      if (pool) this.emptyPools.delete(id); else this.emptyPools.set(id, k);
     };
     if (immediate || this.debounceMs <= 0 || this.renderer.emitterKey(id) === undefined) run();
     else this.emitTimers.set(id, setTimeout(run, this.debounceMs));

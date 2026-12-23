@@ -2,7 +2,8 @@
  * Pure helpers around the particle emitter (no GL, no DOM): timing, direction maths and the key that decides when the
  * launch-point pool has to be rebuilt. Shared by the runtime, the renderer's uniform packer, the UI and the tests.
  */
-import type { Emitter, ImageProject } from "./types";
+import { areaKey } from "./area";
+import type { DispersionConfig, Emitter, ImageProject } from "./types";
 
 /** Smallest pool the UI and the export scaler will produce. */
 export const EMITTER_MIN_COUNT = 500;
@@ -61,12 +62,17 @@ export function wrapAngle(a: number): number {
 export function emitterSourceKey(e: Emitter): string {
   const peel = e.style === "peel";
   const facing = e.direction === "angle" && (peel || e.facing > 0.001) ? `${(peel ? 1 : e.facing).toFixed(2)}@${wrapAngle(e.angle).toFixed(2)}@${peel ? "peel" : "face"}` : "-";
-  return [e.count, e.source, facing].join("|");
+  return [e.count, e.source, facing, areaKey(e.area)].join("|");
 }
 
-/** Latest settle time over every layer with an emitter (0 when none): the clock stills should be rendered at. */
+/** Seconds until an animated dispersion has built up to its full strength (0 when it is still or off). */
+export function dispersionSettleTime(d: DispersionConfig): number {
+  return d.animate && d.amount > 0.001 ? d.delay + d.ramp + d.cycle : 0;
+}
+
+/** Latest settle time over the animated dispersion and every emitter (0 when nothing builds up): the clock for stills. */
 export function projectSettleTime(project: ImageProject): number {
-  let t = 0;
+  let t = dispersionSettleTime(project.environment.dispersion);
   for (const l of project.layers) if (l.visible && l.emitter.enabled) t = Math.max(t, emitterSettleTime(l.emitter));
   return t;
 }

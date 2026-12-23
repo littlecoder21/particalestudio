@@ -230,6 +230,34 @@
 .ips-pad button.on { background: var(--s3-acc); color: #04202b; border-color: transparent; font-weight: 700; }
 .ips-pad button:focus-visible { outline: 2px solid var(--s3-acc); outline-offset: 1px; }
 
+/* ───────────── areas (which part of the picture) ───────────── */
+.ips-sides { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; margin: 0 0 10px; }
+.ips-sides button { height: 34px; border-radius: 8px; border: 1px solid var(--s3-line); background: var(--s3-raise); cursor: pointer; font-size: 15px; padding: 0; }
+.ips-sides button:hover { border-color: var(--s3-acc); }
+.ips-sides button.on { background: var(--s3-acc); color: #04202b; border-color: transparent; font-weight: 700; }
+.ips-sides button:focus-visible { outline: 2px solid var(--s3-acc); outline-offset: 1px; }
+.ips-subhead { margin: 14px 0 8px; font-size: 12px; font-weight: 650; }
+.ips-area-edit { width: 100%; margin: 2px 0 6px; }
+.ips-link { background: none; border: 0; padding: 0; color: var(--s3-acc); text-decoration: underline; cursor: pointer; font: inherit; }
+.ips-area { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.ips-area:active { cursor: grabbing; }
+.ips-area.paint, .ips-area.paint:active { cursor: crosshair; }
+.ips-area-bar {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; padding: 7px 10px;
+  background: var(--s3-panel); border-bottom: 1px solid var(--s3-line); font-size: 12px;
+}
+.ips-area-bar .s3-btn { padding: 4px 10px; }
+.ips-area-bar input[type="range"] { width: 92px; accent-color: var(--s3-acc); }
+.ips-area-bar small { flex-basis: 100%; text-align: center; color: var(--s3-mute); line-height: 1.35; }
+
+@media (max-width: 900px) {
+  .ips-area-bar { gap: 5px; padding: 6px; }
+  .ips-area-bar > b { display: none; }
+  .ips-area-bar .s3-btn { padding: 4px 9px; }
+  .ips-area-bar input[type="range"] { width: 76px; }
+  .ips-area-bar small { font-size: 11px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ips * { scroll-behavior: auto !important; }
 }

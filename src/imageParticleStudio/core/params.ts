@@ -136,6 +136,12 @@ export const LAYER_PARAMS: ParamDef[] = [
   p("emitter.streak", "Streak", "Emission", 0, 1),
   p("emitter.twinkle", "Twinkle", "Emission", 0, 1),
   p("emitter.tintAmount", "Tint amount", "Emission", 0, 1),
+  st("emitter.area.angle", "Area side angle", "Emission", -6.2832, 6.2832),
+  st("emitter.area.coverage", "Area coverage", "Emission", 0, 1),
+  st("emitter.area.x", "Area centre X", "Emission", -0.5, 1.5, 0.005),
+  st("emitter.area.y", "Area centre Y", "Emission", -0.5, 1.5, 0.005),
+  st("emitter.area.radius", "Area radius", "Emission", 0, 2, 0.005),
+  st("emitter.area.softness", "Area softness", "Emission", 0, 1),
 
   p("morph.position", "Morph position", "Morph", 0, 16, 0.01),
   p("morph.artistic", "Artistic path", "Morph", 0, 1),
@@ -222,6 +228,16 @@ export const GLOBAL_PARAMS: ParamDef[] = [
   p("environment.dispersion.start", "Dispersion start", "Environment", 0, 1),
   p("environment.dispersion.distance", "Dispersion distance", "Environment", 0, 4),
   p("environment.dispersion.fade", "Dispersion fade", "Environment", 0, 1),
+  st("environment.dispersion.cycle", "Dispersion cycle (s)", "Environment", 0.5, 30, 0.1),
+  st("environment.dispersion.wave", "Dispersion wave", "Environment", 0, 1),
+  st("environment.dispersion.delay", "Dispersion start delay (s)", "Environment", 0, 30, 0.1),
+  st("environment.dispersion.ramp", "Dispersion build-up (s)", "Environment", 0, 30, 0.1),
+  p("environment.dispersion.area.angle", "Dispersion area angle", "Environment", -6.2832, 6.2832),
+  p("environment.dispersion.area.coverage", "Dispersion area coverage", "Environment", 0, 1),
+  p("environment.dispersion.area.x", "Dispersion area X", "Environment", -0.5, 1.5, 0.005),
+  p("environment.dispersion.area.y", "Dispersion area Y", "Environment", -0.5, 1.5, 0.005),
+  p("environment.dispersion.area.radius", "Dispersion area radius", "Environment", 0, 2, 0.005),
+  p("environment.dispersion.area.softness", "Dispersion area softness", "Environment", 0, 1),
 ];
 
 const layerRanges = new Map(LAYER_PARAMS.map((d) => [d.path, d]));

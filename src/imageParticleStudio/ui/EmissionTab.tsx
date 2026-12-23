@@ -4,6 +4,7 @@
  * (ui/emitterControls.ts), so every slider on screen does something.
  */
 import { useRef } from "react";
+import { AreaControls } from "./AreaControls";
 import { COMPASS, wrapAngle } from "../core/emitter";
 import { defaultEmitter } from "../core/defaults";
 import type { Emitter, EmitStyle } from "../core/types";
@@ -33,7 +34,7 @@ const QUICK: { label: string; patch: Partial<Emitter> }[] = [
 ];
 
 /** Draggable direction dial: the handle is the flow direction, the wedge is the cone spread, the ring is the reach. */
-function DirectionDial({ angle, spread, reach, onAngle, label }: { angle: number; spread: number; reach: number; onAngle: (a: number) => void; label: string }) {
+export function DirectionDial({ angle, spread, reach, onAngle, label }: { angle: number; spread: number; reach: number; onAngle: (a: number) => void; label: string }) {
   const ref = useRef<SVGSVGElement>(null);
   const R = 46;
   const point = (a: number, r: number): [number, number] => [Math.cos(a) * r, -Math.sin(a) * r];
@@ -71,14 +72,14 @@ function DirectionDial({ angle, spread, reach, onAngle, label }: { angle: number
   );
 }
 
-const PAD: { label: string; title: string; key: keyof typeof COMPASS | "all" }[] = [
+export const PAD: { label: string; title: string; key: keyof typeof COMPASS | "all" }[] = [
   { label: "↖", title: "Up-left", key: "upLeft" }, { label: "↑", title: "Up", key: "up" }, { label: "↗", title: "Up-right", key: "upRight" },
   { label: "←", title: "Left", key: "left" }, { label: "◎", title: "All around", key: "all" }, { label: "→", title: "Right", key: "right" },
   { label: "↙", title: "Down-left", key: "downLeft" }, { label: "↓", title: "Down", key: "down" }, { label: "↘", title: "Down-right", key: "downRight" },
 ];
 
 export function EmissionTab() {
-  const { layer, project, setLayer, runtime } = useStudio();
+  const { layer, project, setLayer, setPrefs, runtime } = useStudio();
   if (!layer) return <p className="s3-hint">Add an image first.</p>;
   const e = layer.emitter;
   const is3d = project.mode === "3d";
@@ -107,10 +108,15 @@ export function EmissionTab() {
             <button type="button" className="s3-btn" onClick={() => runtime()?.restart()} title="Start the animation clock again: the image is clean, then the emission builds up">Replay from clean image</button>
           </div>
         )}
+        <p className="s3-hint">Emission adds new particles and leaves the picture whole. To make the picture itself break into dust, <button type="button" className="ips-link" onClick={() => setPrefs({ tab: "environment" })}>animate directional dispersion</button>.</p>
       </Section>
 
       {e.enabled && (
         <>
+          <Section title="Emit from">
+            <AreaControls target="emitter" />
+          </Section>
+
           <Section title="Style">
             <Segmented<EmitStyle> value={e.style} options={(Object.keys(STYLE_INFO) as EmitStyle[]).map((s) => ({ value: s, label: STYLE_INFO[s].label }))} onChange={(v) => setLayer("emitter.style", v)} />
             <p className="s3-hint">{STYLE_INFO[e.style].hint}</p>

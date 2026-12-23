@@ -4,11 +4,12 @@ import {
 } from "./defaults";
 import { deformerParam, forceParam, globalParam, layerParam, readParam, resolveParam } from "./params";
 import {
-  COLOR_MODES, DEFORMER_TYPES, DEPTH_METHODS, EMIT_BLENDS, EMIT_DIRECTIONS, EMIT_SOURCES, EMIT_STYLES, FORCE_TYPES, FORMATION_MODES, INTERACTION_MODES, MORPH_MAPPINGS, MORPH_PATHS, SCATTER_SHAPES, SHAPES, STAGGER_BY,
+  AREA_SHAPES, COLOR_MODES, DEFORMER_TYPES, DISPERSE_STYLES, DEPTH_METHODS, EMIT_BLENDS, EMIT_DIRECTIONS, EMIT_SOURCES, EMIT_STYLES, FORCE_TYPES, FORMATION_MODES, INTERACTION_MODES, MORPH_MAPPINGS, MORPH_PATHS, SCATTER_SHAPES, SHAPES, STAGGER_BY,
   TRIGGER_ACTIONS, TRIGGER_EVENTS,
 } from "./types";
 import type { AnimLayer, ImageAsset, ImageProject, Keyframe, Layer, Track, Trigger, Vec3 } from "./types";
 import { EASING_NAMES, isEasing } from "../animation/easing";
+import { isPaintString } from "./area";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const COLOR_KEYS = new Set(["mono", "color", "color2", "hazeColor", "fogColor", "tint"]);
@@ -29,6 +30,9 @@ const ENUMS: Record<string, readonly string[]> = {
   "emitter.direction": EMIT_DIRECTIONS,
   "emitter.source": EMIT_SOURCES,
   "emitter.blend": EMIT_BLENDS,
+  "emitter.area.shape": AREA_SHAPES,
+  "environment.dispersion.style": DISPERSE_STYLES,
+  "environment.dispersion.area.shape": AREA_SHAPES,
   "morph.mapping": MORPH_MAPPINGS,
   "morph.path": MORPH_PATHS,
 };
@@ -48,6 +52,7 @@ function fit(def: unknown, input: unknown, path: string, range: RangeFn): unknow
     const allowed = ENUMS[path];
     if (allowed) return allowed.includes(input) ? input : def;
     if (COLOR_KEYS.has(key)) return HEX.test(input) ? input.toLowerCase() : def;
+    if (key === "paint") return isPaintString(input) ? input : def;
     if (key === "customShapeUrl") return input === "" || input.startsWith("data:image/") ? input : def;
     return input.slice(0, 200);
   }

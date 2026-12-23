@@ -8,6 +8,7 @@ import {
   Collapsible, ForceSlider, GColor, GN, GP, GSelect, GToggle, GVec3, Range, Section, Segmented, Select, Toggle, titleCase,
 } from "./controls";
 import { useStudio } from "./context";
+import { DispersionSection } from "./DispersionSection";
 
 export const FORCE_LABELS: Record<string, string> = {
   gravity: "Gravity", wind: "Wind", attraction: "Attraction point", repulsion: "Repulsion point", magnetic: "Magnetic", vortex: "Vortex", directional: "Directional",
@@ -125,12 +126,7 @@ export function EnvironmentTab() {
         {project.background.mode === "gradient" && <GColor path="background.color2" label="Bottom colour" />}
       </Section>
 
-      <Section title="Directional dispersion">
-        <GP path="environment.dispersion.amount" /><GP path="environment.dispersion.angle" /><GP path="environment.dispersion.spread" />
-        <GP path="environment.dispersion.start" /><GP path="environment.dispersion.distance" /><GP path="environment.dispersion.fade" />
-        <GN path="environment.dispersion.edgeBias" label="Edge bias" min={0} max={1} hint="How much the break-up follows the subject's edges" />
-        <GN path="environment.dispersion.noise" label="Noise" min={0} max={1} />
-      </Section>
+      <DispersionSection />
 
       <Section title="Floating dust">
         <GN path="environment.ambientCount" label="Count" min={0} max={200000} step={500} fmt={(v) => Math.round(v).toLocaleString("en-US")} />

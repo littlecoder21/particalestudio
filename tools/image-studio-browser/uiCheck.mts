@@ -256,6 +256,115 @@ await test("presets: browse, apply, save a custom look and delete it", async () 
   await page.locator("[role=dialog][aria-label=Presets] .s3-x").click();
 });
 
+const sectionNamed = (title: string) => page.locator("section.s3-section", { has: page.locator("h3", { hasText: title }) });
+const sliderIn = (title: string, label: string) => sectionNamed(title).locator("label.s3-range", { hasText: label }).locator("input[type=range]");
+/** Drags across the viewport; positions are shares of the canvas size. */
+async function drag(from: [number, number], to: [number, number]) {
+  const b = await canvasBox();
+  await page.mouse.move(b.x + b.width * from[0], b.y + b.height * from[1]);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * to[0], b.y + b.height * to[1], { steps: 12 });
+  await page.mouse.up();
+  await sleep(350);
+}
+/** Number of clearly highlighted pixels on the area editor's own canvas. */
+const highlighted = () => page.evaluate(() => {
+  const c = document.querySelector("canvas.ips-area") as HTMLCanvasElement | null;
+  if (!c) return -1;
+  const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 60 && d[i + 2] > 180 && d[i] < 150) n++;
+  return n;
+});
+
+await test("emission areas: one side, circle and brush are chosen and edited on the picture, with one undo step per stroke", async () => {
+  const before = problems.length;
+  await page.getByRole("tab", { name: "Emission", exact: true }).click();
+  if (!(await page.locator(".ips-emit-switch input").isChecked())) await page.locator(".ips-emit-switch input").check();
+  const sec = sectionNamed("Emit from");
+  expect(await page.locator("canvas.ips-area").count() === 0, "the editor should be closed to start with");
+
+  await sec.getByRole("button", { name: "One side", exact: true }).click();
+  await sleep(500);
+  expect(await page.locator("canvas.ips-area").count() === 1, "choosing a side should open the editor on the picture");
+  const coverage0 = Number(await sliderIn("Emit from", "How much of the picture").inputValue());
+  const lit0 = await highlighted();
+  await drag([0.42, 0.5], [0.66, 0.5]);
+  const coverage1 = Number(await sliderIn("Emit from", "How much of the picture").inputValue());
+  const lit1 = await highlighted();
+  console.log(`      side: coverage ${coverage0} → ${coverage1}, highlight ${lit0} → ${lit1} px`);
+  expect(Math.abs(coverage1 - coverage0) > 0.05, "dragging on the picture did not move the edge");
+  expect(lit0 > 200 && lit1 > 200, "the chosen side is not highlighted");
+  await page.screenshot({ path: join(outDir, "ui-area-side.png") });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await sleep(300);
+  expect(Math.abs(Number(await sliderIn("Emit from", "How much of the picture").inputValue()) - coverage0) < 0.011, "one undo should take back the whole drag");
+
+  await sec.getByRole("button", { name: "Circle", exact: true }).click();
+  await sleep(300);
+  const x0 = Number(await sliderIn("Emit from", "Left ↔ right").inputValue());
+  await drag([0.62, 0.62], [0.55, 0.6]);
+  const x1 = Number(await sliderIn("Emit from", "Left ↔ right").inputValue());
+  console.log(`      circle: centre x ${x0} → ${x1}`);
+  expect(Math.abs(x1 - x0) > 0.03, "the circle did not follow the pointer");
+
+  await sec.getByRole("button", { name: "Paint", exact: true }).click();
+  await sleep(300);
+  const clear = sec.getByRole("button", { name: "Clear paint" });
+  expect(await clear.isEnabled(), "the brush should start from the circle that was selected");
+  await clear.click();
+  await sleep(400);
+  const empty = await highlighted();
+  expect(await clear.isDisabled(), "clear did not empty the paint");
+  await drag([0.4, 0.4], [0.6, 0.5]);
+  const painted = await highlighted();
+  console.log(`      paint: highlight ${empty} → ${painted} px`);
+  expect(await clear.isEnabled() && painted > empty + 150, "painting on the picture selected nothing");
+  await sleep(600);
+  await page.screenshot({ path: join(outDir, "ui-area-paint.png") });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await sleep(300);
+  expect(await clear.isDisabled(), "one undo should remove the whole stroke");
+  await page.getByRole("button", { name: "Redo" }).click();
+  await sleep(300);
+  expect(await clear.isEnabled(), "redo should bring the stroke back");
+  await page.keyboard.press("Escape");
+  await sleep(200);
+  expect(await page.locator("canvas.ips-area").count() === 0, "Escape should close the editor");
+  await sec.getByRole("button", { name: "Whole", exact: true }).click();
+  expect(problems.length === before, `errors: ${problems.slice(before).join(" | ")}`);
+});
+
+await test("animated dispersion: switch it on, pick a style and a part of the picture; it keeps moving", async () => {
+  const before = problems.length;
+  await page.getByRole("tab", { name: "Environment", exact: true }).click();
+  const sec = sectionNamed("Directional dispersion");
+  const animate = sec.locator("label.s3-toggle", { hasText: "Animate (endless)" });
+  await animate.click();
+  await sleep(200);
+  expect(await animate.locator("input").isChecked(), "the animate switch did not turn on");
+  expect(Number(await sliderIn("Directional dispersion", "Amount").inputValue()) > 0.2, "switching the animation on should give it something to show");
+  for (const style of ["Gust", "Breathe", "Flow"]) {
+    await sec.locator(".s3-seg button", { hasText: style }).click();
+    await sleep(150);
+  }
+  await sec.getByRole("button", { name: "One side", exact: true }).click();
+  await sleep(300);
+  expect(await page.locator("canvas.ips-area").count() === 1, "choosing a side should open the editor");
+  expect(await sec.locator("label.s3-range", { hasText: /^Start(?! delay)/ }).count() === 0, "\"Start\" has no effect with a chosen area and should be hidden");
+  await page.screenshot({ path: join(outDir, "ui-dispersion.png") });
+  await page.getByRole("tab", { name: "Appearance", exact: true }).click();
+  await sleep(300);
+  expect(await page.locator("canvas.ips-area").count() === 0, "leaving the tab should close the editor");
+  await sleep(4000);
+  const a = await page.screenshot({ clip: await canvasBox() });
+  await sleep(1200);
+  const b = await page.screenshot({ clip: await canvasBox() });
+  expect(!a.equals(b), "the picture is not moving");
+  writeFileSync(join(outDir, "ui-dispersion-running.png"), b);
+  expect(problems.length === before, `errors: ${problems.slice(before).join(" | ")}`);
+});
+
 await test("layers panel and timeline respond", async () => {
   const layerItems = await page.locator("aside.ips-layers li:not(.ips-layers-empty)").count();
   console.log(`      layer rows: ${layerItems}`);
@@ -358,6 +467,26 @@ await test("mobile layout: panels switch through the bottom navigation", async (
     await mp.getByRole("button", { name, exact: true }).click();
     await sleep(250);
   }
+  // Painting with a finger.
+  await mp.getByRole("button", { name: "Properties", exact: true }).click();
+  await mp.getByRole("tab", { name: "Emission", exact: true }).click();
+  if (!(await mp.locator(".ips-emit-switch input").isChecked())) await mp.locator(".ips-emit-switch input").check();
+  const sec = mp.locator("section.s3-section", { has: mp.locator("h3", { hasText: "Emit from" }) });
+  await sec.getByRole("button", { name: "Paint", exact: true }).tap();
+  await sleep(500);
+  const box = (await mp.locator("canvas.ips-area").boundingBox())!;
+  const cdp = await m.newCDPSession(mp);
+  const at = (k: number) => [{ x: box.x + box.width * (0.4 + 0.2 * k), y: box.y + box.height * 0.6 }];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+  for (let i = 1; i <= 8; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(i / 8) });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(600);
+  expect(await sec.getByRole("button", { name: "Clear paint" }).isEnabled(), "painting with a finger selected nothing");
+  const bar = (await mp.locator(".ips-area-bar").boundingBox())!;
+  console.log(`      phone: viewport ${Math.round(box.width)}×${Math.round(box.height)}, brush bar ${Math.round(bar.width)}×${Math.round(bar.height)}`);
+  expect(bar.x >= 0 && bar.x + bar.width <= 390.5 && bar.height < 110, "the brush bar does not fit the phone screen");
+  expect(bar.y + bar.height <= box.y + 0.5, "the brush bar covers the picture");
+  await mp.screenshot({ path: join(outDir, "ui-mobile-paint.png") });
   await mp.screenshot({ path: join(outDir, "ui-mobile-timeline.png") });
   const overflow = await mp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(!overflow, "the page scrolls horizontally on a phone");

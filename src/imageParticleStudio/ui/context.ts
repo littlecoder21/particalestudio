@@ -6,6 +6,9 @@ import type { StudioPrefs } from "../state/persistence";
 
 export type ToastKind = "info" | "ok" | "error";
 
+/** Which effect's area is being edited on the picture. */
+export type AreaTarget = "emitter" | "dispersion";
+
 export interface StudioApi {
   store: ProjectStore;
   project: ImageProject;
@@ -24,6 +27,8 @@ export interface StudioApi {
   importFiles: (files: File[], target: "layer" | "chain" | "replace", index?: number) => Promise<void>;
   layerStates: ReadonlyMap<string, { state: string; message?: string }>;
   busy: string;
+  areaEdit: AreaTarget | null;
+  setAreaEdit: (target: AreaTarget | null) => void;
 }
 
 export const StudioContext = createContext<StudioApi | null>(null);

@@ -138,6 +138,24 @@ await test("emitter panel shows exactly the controls that matter (no dead slider
   expect(problems.length === 0, problems.join("\n      "));
 });
 
+await test("animated dispersion: clean start, grows, keeps moving, gathers, gusts, breathes, and stays inside its area", async () => {
+  const r = await run("disperse");
+  save("disperse.png", r.url);
+  const { url, ...n } = r;
+  console.log("      ", JSON.stringify(n, (k, v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v)));
+  expect(r.atStart === 0, `clean before the delay: ${r.atStart}`);
+  expect(r.growth[0] > 0 && r.growth[0] < r.growth[1] && r.growth[1] < r.growth[2], `the break-up grows: ${r.growth}`);
+  expect(r.moving > 150, `particles keep moving: ${r.moving}`);
+  expect(r.pure === 0, "same time, same picture");
+  expect(r.leftDx < r.rightDx - 20, `direction: ${r.leftDx} vs ${r.rightDx}`);
+  expect(r.gather > 150, "gather differs from flow");
+  expect(r.gust > 50 && r.breathe > 50, `gust and breathe move: ${r.gust} ${r.breathe}`);
+  expect(r.exhale < r.breatheMax * 0.1, `breathe re-forms: ${r.exhale} vs ${r.breatheMax}`);
+  expect(r.areaN > 100 && r.areaMaxX < 0.55, `side area stays on its side: ${r.areaMaxX} (${r.areaN})`);
+  expect(r.paintN > 40 && r.paintMaxY < 0.55, `painted area stays put: ${r.paintMaxY} (${r.paintN})`);
+  expect(r.paintNone === 0, "an empty paint mask moves nothing");
+});
+
 await test("pointer interaction modes act on particles", async () => {
   const r = await run("interaction");
   console.log("      ", Object.entries(r).map(([k, v]) => `${k}:${(v.moved * 100).toFixed(0)}%`).join(" "));

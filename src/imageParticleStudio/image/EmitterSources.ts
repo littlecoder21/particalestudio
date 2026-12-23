@@ -14,6 +14,7 @@
  */
 import type { ParticleBuffer } from "../core/ParticleBuffer";
 import { STATIC_STRIDE } from "../core/ParticleBuffer";
+import { areaWeight } from "../core/area";
 import { EMITTER_MAX_COUNT, EMITTER_MIN_COUNT } from "../core/emitter";
 import type { Emitter } from "../core/types";
 
@@ -142,7 +143,6 @@ export function clampEmitterCount(n: number): number {
 export function buildEmitterPool(buffer: ParticleBuffer, emitter: Emitter, seed: number): EmitterPool | null {
   const n = buffer.count;
   if (n < 1) return null;
-  const M = clampEmitterCount(emitter.count);
   const field = buildNormalField(buffer);
   const dir: [number, number] | null = emitter.direction === "angle" ? [Math.cos(emitter.angle), Math.sin(emitter.angle)] : null;
   const facingStrength = emitter.style === "peel" ? 1 : emitter.facing;
@@ -151,18 +151,39 @@ export function buildEmitterPool(buffer: ParticleBuffer, emitter: Emitter, seed:
   const nrm: [number, number] = [0, 0];
   let total = 0;
   const needNormal = dir !== null && facingStrength > 0.001;
+  const area = emitter.area;
+  const inArea = (i: number): number => (area.shape === "all" ? 1 : areaWeight(area, buffer.u[i], buffer.v[i], buffer.aspect));
+  // How much of the picture the area covers, measured without the facing bias: an area on the side the flow does not leave
+  // from must still get its fair number of particles. Facing only shapes where they start inside the area.
+  let whole = 0, chosen = 0;
   for (let i = 0; i < n; i++) {
     if (needNormal) field.at(buffer.x[i], buffer.y[i], nrm);
     const weight = needNormal ? sourceWeight(buffer, i, sourceEmitter, nrm, dir) : sourceWeight(buffer, i, emitter, nrm, null);
-    total += weight;
+    const m = inArea(i);
+    total += weight * m;
     cum[i] = total;
+    if (area.shape !== "all") {
+      const plain = needNormal ? sourceWeight(buffer, i, emitter, nrm, null) : weight;
+      whole += plain;
+      chosen += plain * m;
+    }
   }
   if (!(total > 0)) {
-    // Nothing matched (e.g. a fully transparent source): fall back to a uniform pool over every visible particle.
+    // Nothing matched (e.g. a transparent source, or "bright" on a black picture): use every visible particle of the area.
     total = 0;
-    for (let i = 0; i < n; i++) { total += buffer.color[i * 4 + 3] > 12 ? 1 : 0; cum[i] = total; }
+    whole = 0;
+    for (let i = 0; i < n; i++) {
+      const visible = buffer.color[i * 4 + 3] > 12 ? 1 : 0;
+      whole += visible;
+      total += visible * inArea(i);
+      cum[i] = total;
+    }
+    chosen = total;
     if (!(total > 0)) return null;
   }
+  // A smaller area gets proportionally fewer particles, so the stream keeps its density instead of turning into a solid blob.
+  const share = area.shape === "all" ? 1 : Math.min(1, Math.max(0.08, chosen / Math.max(1e-9, whole)));
+  const M = clampEmitterCount(clampEmitterCount(emitter.count) * share);
 
   const rnd = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const stat = new Float32Array(M * STATIC_STRIDE);

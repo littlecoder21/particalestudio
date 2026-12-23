@@ -37,7 +37,7 @@ export function PresetBrowser({ custom, activeId, onApply, onSave, onDelete, onC
               <button type="button" className="ips-preset-main" disabled={disabled} onClick={() => onApply(p)} title={p.description}>
                 <span className="ips-swatch-bar" style={{ background: `linear-gradient(120deg, ${p.swatch[0]}, ${p.swatch[1]})` }} />
                 <b>{p.name}</b>
-                <small>{p.category}{p.patch.timeline ? " · animated" : ""}{p.patch.mode === "3d" ? " · 3D" : ""}</small>
+                <small>{p.category}{p.patch.timeline || p.patch.environment?.dispersion?.animate ? " · animated" : ""}{p.patch.mode === "3d" ? " · 3D" : ""}</small>
                 <span>{p.description}</span>
               </button>
               {p.custom && <button type="button" className="s3-x ips-preset-del" onClick={() => onDelete(p.id)} aria-label={`Delete ${p.name}`}>×</button>}

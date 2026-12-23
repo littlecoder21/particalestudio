@@ -12,7 +12,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
-import { defaultProject } from "../../src/imageParticleStudio/core/defaults";
+import { encodePaint, paintDab } from "../../src/imageParticleStudio/core/area";
+import { defaultArea, defaultEmitter, defaultProject } from "../../src/imageParticleStudio/core/defaults";
+import { AREA_GRID } from "../../src/imageParticleStudio/core/types";
 import type { ImageAsset } from "../../src/imageParticleStudio/core/types";
 import { buildClassicJs, buildModuleJs, buildStandaloneHtml, prepareExportProject } from "../../src/imageParticleStudio/export/payload";
 import { applyPreset } from "../../src/imageParticleStudio/presets/applyPreset";
@@ -79,6 +81,15 @@ const module_ = buildModuleJs(exported, runtimeJs);
 writeFileSync(join(outDir, "standalone.html"), html);
 console.log(`standalone html: ${(html.length / 1024).toFixed(0)} KB, classic js: ${(classic.length / 1024).toFixed(0)} KB`);
 
+// A second project: animated dispersion limited to a painted patch, plus an emitter limited to one side.
+const brush = new Uint8Array(AREA_GRID * AREA_GRID);
+for (let i = 0; i <= 6; i++) paintDab(brush, 0.25 + i * 0.04, 0.45, 0.16, 320 / 240, false);
+const livingProject = applyPreset(project, BUILTIN_PRESETS.find((p) => p.id === "living-dispersion")!.patch);
+livingProject.environment.dispersion.area = { ...defaultArea(), shape: "paint", paint: encodePaint(brush) };
+livingProject.layers[0].emitter = { ...defaultEmitter(), enabled: true, count: 6000, direction: "angle", angle: 0, delay: 0.2, ramp: 1, area: { ...defaultArea(), shape: "side", angle: 0, coverage: 0.3 } };
+const livingExport = prepareExportProject(livingProject, { title: "Living", countScale: 1, autoplay: "off" });
+const livingHtml = buildStandaloneHtml(livingExport, runtimeJs);
+
 // ---------------------------------------------------------------- a tiny web server for the JS / module exports
 const pages: Record<string, { type: string; body: string }> = {
   "/classic.js": { type: "text/javascript", body: classic },
@@ -86,6 +97,7 @@ const pages: Record<string, { type: string; body: string }> = {
   "/classic.html": { type: "text/html", body: `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#111"><div id="ips" style="width:640px;height:480px"></div><script src="/classic.js"></script>` },
   "/module.html": { type: "text/html", body: `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#111"><div id="host" style="width:640px;height:480px"></div><script type="module">import { mount } from "/module.js"; window.__player = mount(document.getElementById("host"));</script>` },
   "/standalone.html": { type: "text/html", body: html },
+  "/living.html": { type: "text/html", body: livingHtml },
 };
 const server = createServer((req, res) => {
   const hit = pages[(req.url ?? "/").split("?")[0]];
@@ -187,6 +199,28 @@ await test("standalone HTML: the emitted dust (grown stream) is pixel-identical 
   console.log(`      emitting frame: mean abs diff vs editor ${grownDiff.toFixed(4)}/255, identical hash: ${grown.hash === refGrown.hash}, change from the clean start ${growth.toFixed(2)}/255`);
   expect(growth > 1.5, `the dust never appeared (change from the clean start ${growth})`);
   expect(grownDiff < 0.5, `emitting frame differs from the editor's (mean diff ${grownDiff})`);
+  expect(logs.length === 0, `console errors: ${logs.join(" | ")}`);
+  await page.close();
+});
+
+await test("standalone HTML: animated dispersion with painted and side areas matches the editor at several times", async () => {
+  const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
+  const logs: string[] = [];
+  logsOf(page, logs);
+  await page.goto(`${base}/living.html`);
+  await page.waitForFunction(() => (window as any).__ipsPlayers?.length === 1, null, { timeout: 20000 });
+  const frames: any[] = [];
+  for (const clock of [0, 4, 7.5]) {
+    const got = await exportedFrame(page, clock);
+    const ref = await refPage.evaluate(([json, w, h, c]: [string, number, number, number]) => (window as any).T.referenceFrame(json, w, h, c), [JSON.stringify(livingExport), got.canvasW, got.canvasH, clock]);
+    const diff = meanAbsDiff(got.small, ref.small);
+    console.log(`      t=${clock}s: mean abs diff vs editor ${diff.toFixed(4)}/255, identical hash: ${got.hash === ref.hash}`);
+    expect(diff < 0.5, `differs from the editor at t=${clock} (mean diff ${diff})`);
+    frames.push(got);
+  }
+  await page.screenshot({ path: join(outDir, "export-living.png") });
+  expect(meanAbsDiff(frames[0].small, frames[1].small) > 0.8, "the dispersion never started");
+  expect(meanAbsDiff(frames[1].small, frames[2].small) > 0.3, "the dispersion stopped moving");
   expect(logs.length === 0, `console errors: ${logs.join(" | ")}`);
   await page.close();
 });

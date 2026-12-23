@@ -1,5 +1,5 @@
 /**
- * The built-in preset library: 55 complete looks in nine categories (the Emission ones come first: a clean image with a live particle stream). Every preset is plain data (see presetTypes) that goes
+ * The built-in preset library: complete looks in ten categories (the Emission ones come first: a clean image with a live particle stream). Every preset is plain data (see presetTypes) that goes
  * through the same applyPreset path as user presets, so each one is tested by loading it into a project and rendering it.
  */
 import type { Emitter } from "../core/types";
@@ -10,6 +10,9 @@ const NIGHT = { mode: "gradient", color: "#05060a", color2: "#1b2438" } as const
 const PAPER = { mode: "solid", color: "#f3f2ed", color2: "#d9d7ce" } as const;
 const LEFT = { amount: 0.85, angle: Math.PI, spread: 0.6, start: 0.5, edgeBias: 0.7, noise: 0.6, fade: 0.6, distance: 1.1 };
 const RIGHT = { ...LEFT, angle: 0 };
+/** Shared settings of the animated dispersion looks. */
+const LIVING = { amount: 0.85, spread: 0.6, edgeBias: 0.7, noise: 0.6, fade: 0.6, distance: 1.1, animate: true };
+const WHITE = { mode: "solid", color: "#ffffff", color2: "#eceae4" } as const;
 const dense = (count: number, extra: PresetPatch["sampling"] = {}): PresetPatch["sampling"] => ({
   count, placement: { uniform: 0, random: 0, poisson: 0.4, organic: 0.6 }, importance: { base: 0.25, adaptive: 0.6, edge: 0.6, brightness: 0, color: 0.1, detail: 0.6 }, randomness: 0.7, minSize: 0.5, maxSize: 1.4, ...extra,
 });
@@ -237,6 +240,32 @@ export const BUILTIN_PRESETS: Preset[] = [
     interaction: { mode: "ripple", radius: 0.7, strength: 1.5, falloff: 1, burst: true }, formation: { stiffness: 34, damping: 8 }, background: DARK,
   }),
 
+  /* ───────────── Dispersion: the picture itself breaks into dust towards one side, in an endless loop ───────────── */
+  make("living-dispersion", "Living Dispersion", "Dispersion", "Dust keeps lifting off the upper-left side on a clean white page. The still dispersion look, in motion.", ["#3f7d3a", "#ffffff"], {
+    sampling: dense(320_000), appearance: { shape: "circle", size: 1.35, sizeVariation: 0.45, opacity: 1 }, motion: { amount: 0.15 }, background: WHITE,
+    environment: { ambientCount: 6_000, ambientOpacity: 0.35, dispersion: { ...LIVING, angle: 2.5, start: 0.4, style: "flow", cycle: 4.5, delay: 0.6, ramp: 3 } },
+  }),
+  make("gust-peel", "Gust Peel", "Dispersion", "A gust front crosses the picture, blows the dust off to the left, then the picture settles back.", ["#8fb3ff", "#101a30"], {
+    sampling: dense(260_000), appearance: { shape: "dust", size: 1.05, opacity: 0.95 }, background: DARK,
+    environment: { ambientCount: 9_000, vignette: 0.3, dispersion: { ...LIVING, angle: Math.PI, start: 0.1, distance: 1.5, style: "gust", cycle: 5, wave: 0.65, delay: 0.6, ramp: 1.5 } },
+  }),
+  make("breathing-dust", "Breathing Dust", "Dispersion", "The right side dissolves into dust and re-forms, like slow breathing.", ["#ffd9a8", "#1b2438"], {
+    sampling: dense(240_000), appearance: { shape: "dust", size: 1.1, opacity: 0.95 }, background: NIGHT,
+    environment: { bloom: 0.35, bloomThreshold: 0.55, vignette: 0.3, dispersion: { ...LIVING, amount: 0.9, angle: 0, start: 0.3, style: "breathe", cycle: 6, wave: 0.5, delay: 0.4, ramp: 2 } },
+  }),
+  make("gathering-winds", "Gathering Winds", "Dispersion", "Dust flies in from the left and builds the picture, again and again.", ["#7fd6ff", "#0b1220"], {
+    sampling: dense(250_000), appearance: { shape: "dust", size: 1.05 }, background: DARK,
+    environment: { vignette: 0.35, dispersion: { ...LIVING, angle: Math.PI, start: 0.2, distance: 1.7, style: "flow", gather: true, cycle: 4, delay: 0.3, ramp: 2.5 } },
+  }),
+  make("ink-unravel", "Ink Unravel", "Dispersion", "Black ink dust unravels from the picture towards the upper right on warm paper.", ["#1b1b1b", "#f3f2ed"], {
+    sampling: dense(280_000), appearance: { shape: "dust", size: 1.05, colorMode: "mono", mono: "#101010", opacity: 0.95, colorVariation: 0.2 }, background: PAPER,
+    environment: { grain: 0.2, ambientCount: 8_000, ambientOpacity: 0.4, dispersion: { ...LIVING, angle: Math.PI / 4, start: 0.4, style: "flow", cycle: 5.5, delay: 0.5, ramp: 3 } },
+  }),
+  make("rising-unravel", "Rising Unravel", "Dispersion", "The top of the picture turns to glowing dust that rises and fades.", ["#ff9a3c", "#1a0c06"], {
+    sampling: dense(240_000), appearance: { shape: "dust", size: 1, opacity: 0.95, glow: 0.3 }, background: DARK,
+    environment: { bloom: 0.5, bloomThreshold: 0.45, vignette: 0.35, dispersion: { ...LIVING, angle: Math.PI / 2, start: 0.35, fade: 0.75, distance: 1.3, style: "flow", cycle: 3.5, delay: 0.5, ramp: 2.5 } },
+  }),
+
   /* ───────────── Morph ───────────── */
   make("morph-arc", "Arc Morph", "Morph", "For layers with two or more images: particles fly along arcs between them.", ["#7fd6ff", "#ff7a59"], {
     morph: { mapping: "spatial", path: "arc", artistic: 0.7, colorFollow: 1 }, formation: { stiffness: 30 }, background: DARK,
@@ -248,6 +277,6 @@ export const BUILTIN_PRESETS: Preset[] = [
   }),
 ];
 
-export const PRESET_CATEGORIES: PresetCategory[] = ["Emission", "Image Reconstruction", "Atmospheric", "Formation", "Disintegration", "Deformation", "3D", "Interaction", "Morph", "Custom"];
+export const PRESET_CATEGORIES: PresetCategory[] = ["Emission", "Dispersion", "Image Reconstruction", "Atmospheric", "Formation", "Disintegration", "Deformation", "3D", "Interaction", "Morph", "Custom"];
 
 export const findPreset = (id: string, extra: Preset[] = []): Preset | undefined => [...BUILTIN_PRESETS, ...extra].find((p) => p.id === id);

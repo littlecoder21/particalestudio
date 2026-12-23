@@ -1,5 +1,5 @@
 import type {
-  Appearance, BackgroundConfig, CameraConfig, DepthConfig, Deformer, DeformerType, Emitter, EnvironmentConfig, ForceField, ForceType, Formation,
+  Appearance, AreaMask, BackgroundConfig, CameraConfig, DepthConfig, Deformer, DeformerType, Emitter, EnvironmentConfig, ForceField, ForceType, Formation,
   ImageProject, InteractionConfig, Layer, LightConfig, MicroMotion, MorphConfig, PhysicsConfig, RenderConfig, SamplingConfig, TimelineConfig,
 } from "./types";
 
@@ -77,6 +77,10 @@ export function defaultForce(type: ForceType = "wind"): ForceField {
 }
 
 /** Off by default, so existing projects and presets render exactly as before. The values describe a gentle dust stream towards the left. */
+export function defaultArea(): AreaMask {
+  return { shape: "all", angle: 3.14159, coverage: 0.45, x: 0.5, y: 0.35, radius: 0.25, softness: 0.4, invert: false, paint: "" };
+}
+
 export function defaultEmitter(): Emitter {
   return {
     enabled: false, style: "stream", life: 3.2, lifeVariation: 0.35, period: 4, wave: 0.6, delay: 0.4, ramp: 2.5, prewarm: false, intensity: 1,
@@ -85,6 +89,7 @@ export function defaultEmitter(): Emitter {
     reach: 1.4, speedVariation: 0.5, drag: 1.2, wind: [0, 0, 0], gravity: 0, turbulence: 0.25, turbulenceScale: 1.6, swirl: 0,
     size: 1, sizeStart: 0.9, sizeEnd: 0.4, sizeVariation: 0.4, opacity: 0.9, fadeIn: 0.1, fadeOut: 0.55, streak: 0, twinkle: 0,
     tint: "#ffffff", tintAmount: 0, blend: "layer",
+    area: defaultArea(),
   };
 }
 
@@ -115,7 +120,10 @@ export function defaultEnvironment(): EnvironmentConfig {
     ambientCount: 8000, ambientSize: 0.9, ambientOpacity: 0.5, ambientSpread: 1.1, ambientDrift: 0.3,
     backgroundCount: 0, backgroundOpacity: 0.25,
     streamCount: 0, streamSpeed: 0.6, streamAngle: 0, streamLength: 1,
-    dispersion: { amount: 0, angle: 3.14159, spread: 0.55, start: 0.55, edgeBias: 0.6, noise: 0.5, fade: 0.55, distance: 0.9 },
+    dispersion: {
+      amount: 0, angle: 3.14159, spread: 0.55, start: 0.55, edgeBias: 0.6, noise: 0.5, fade: 0.55, distance: 0.9,
+      animate: false, style: "flow", gather: false, cycle: 4.5, wave: 0.6, delay: 0.4, ramp: 3, area: defaultArea(),
+    },
     movementIntensity: 1, haze: 0, hazeColor: "#9db4d8", grain: 0, fog: 0, fogColor: "#0b0e14", scattering: 0,
     bloom: 0, bloomThreshold: 0.55, bloomRadius: 1, blur: 0, trails: 0, vignette: 0,
   };

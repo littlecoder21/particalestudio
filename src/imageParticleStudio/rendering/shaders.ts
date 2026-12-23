@@ -150,6 +150,9 @@ uniform vec4 uLightA, uLightB;
 uniform vec3 uLightColor;
 uniform vec4 uMorph;     // blend, colourFollow, depth strength, depth invert
 uniform vec4 uFog;       // amount, start, end, -
+uniform vec4 uDispD;     // animate, style, cycle, wave
+uniform vec4 uDispE;     // delay, build-up, gather, use area
+uniform sampler2D uAreaTex;
 uniform vec3 uFogColor;
 ${GLSL_COMMON}
 ${GLSL_DEFORM}
@@ -182,20 +185,86 @@ void main() {
     vec2 dir = vec2(cos(uDisp.y), sin(uDisp.y));
     float L = max(0.2, abs(uDispC.x * dir.x) + abs(dir.y)) * uXf.w;
     float f = dot(p.xy - uXf.xy, dir) / L * 0.5 + 0.5;
-    float w = smoothstep(uDisp.w, 1.0, f);
+    float w;
+    if (uDispE.w > 0.5) {
+      // A chosen area (side / circle / painted) replaces the directional gate.
+      vec2 ip = m > 0.0005 ? mix(aPos.xy, bPos.xy, m) : aPos.xy;
+      w = textureLod(uAreaTex, vec2(ip.x / (2.0 * max(uDispC.x, 0.05)) + 0.5, 0.5 - ip.y * 0.5), 0.0).r;
+    } else {
+      w = smoothstep(uDisp.w, 1.0, f);
+    }
     w *= mix(1.0, 0.15 + 0.85 * edgeV, uDispB.x);
     float spread = uDisp.z;
     w = clamp((w - aR.x * spread * 0.55) / max(1.0 - spread * 0.55, 0.15), 0.0, 1.0);
     w = w * w * (3.0 - 2.0 * w) * uDisp.x;
     vec2 perp = vec2(-dir.y, dir.x);
     float dist = uDispB.w;
-    vec2 nz = (vnoise3(vec3(p.xy * 2.2, aR.z * 9.0 + uTime * 0.12)).xy - 0.5) * 2.0;
-    vec2 move = dir * dist * w * (0.2 + 1.15 * aR.y * aR.y) + perp * (aR.z * 2.0 - 1.0) * spread * dist * w * 0.5 + nz * uDispB.y * w * dist * 0.45;
-    move *= 1.0 + 0.1 * sin(uTime * 0.55 + aR.x * TAU) * w;
-    p.xy += move;
-    p.z += (aR.z - 0.5) * w * dist * 0.3 * uDispC.y;
-    alphaMul *= 1.0 - uDispB.z * w;
-    sizeMul *= 1.0 - 0.3 * w;
+
+    if (uDispD.x < 0.5) {
+      // Still break-up.
+      vec2 nz = (vnoise3(vec3(p.xy * 2.2, aR.z * 9.0 + uTime * 0.12)).xy - 0.5) * 2.0;
+      vec2 move = dir * dist * w * (0.2 + 1.15 * aR.y * aR.y) + perp * (aR.z * 2.0 - 1.0) * spread * dist * w * 0.5 + nz * uDispB.y * w * dist * 0.45;
+      move *= 1.0 + 0.1 * sin(uTime * 0.55 + aR.x * TAU) * w;
+      p.xy += move;
+      p.z += (aR.z - 0.5) * w * dist * 0.3 * uDispC.y;
+      alphaMul *= 1.0 - uDispB.z * w;
+      sizeMul *= 1.0 - 0.3 * w;
+    } else if (w > 0.0005) {
+      // Animated break-up. Closed form in time, like the emitter: each dispersing particle leaves its place in the picture,
+      // travels, vanishes and is reborn there, for ever. No simulation state, so scrubbing and exports agree exactly.
+      int style = int(uDispD.y + 0.5);
+      bool gather = uDispE.z > 0.5;
+      float cycle = max(uDispD.z, 0.2);
+      float t = uTime - uDispE.x;
+      float ramp = uDispE.y;
+      float h1 = hash13(aR.xyz * 113.7 + 0.31), h2 = hash13(aR.zxy * 71.3 + 5.7);
+      float fc = clamp(f, 0.0, 1.0);
+      float travel = 0.0, k = 0.0, shown = 1.0;
+      float ry = aR.y, rz = aR.z;
+      if (style == 2) {
+        // Breathe: the whole area dissolves and re-forms, the facing edge first.
+        float phase = t / cycle - ((1.0 - fc) * uDispD.w * 0.5 + h1 * 0.04);
+        float grow = ramp > 1e-3 ? smoothstep(0.0, ramp, t) : step(0.0, t);
+        w *= phase > 0.0 ? grow * (0.5 - 0.5 * cos(phase * TAU)) : 0.0;
+        travel = 1.0;
+      } else {
+        float life = style == 0 ? cycle * (0.7 + 0.6 * h2) : cycle;
+        float ph = style == 0 ? h1 * life : ((1.0 - fc) * uDispD.w + h1 * 0.08) * cycle;
+        float x = (t - ph) / life;
+        k = floor(x);
+        float u = x - k;
+        // The amount of each journey is decided when it starts, so the break-up grows without any particle jumping.
+        float birth = ph + k * life;
+        w *= k < 0.0 ? 0.0 : (ramp > 1e-3 ? smoothstep(0.0, ramp, birth + 0.15 * ramp) : 1.0);
+        if (style == 0) {
+          travel = gather ? 1.0 - u : u;
+          shown = smoothstep(0.0, 0.07, travel) * (1.0 - smoothstep(0.6, 1.0, travel));
+        } else {
+          // Gust: a journey, then a rest at home while the next front crosses the picture.
+          float go = u / 0.78, rest = clamp((u - 0.78) / 0.22, 0.0, 1.0);
+          if (go < 1.0) {
+            travel = gather ? 1.0 - go : go;
+            shown = gather ? smoothstep(0.0, 0.4, go) : 1.0 - smoothstep(0.6, 1.0, go);
+          } else {
+            travel = 0.0;
+            shown = gather ? 1.0 - smoothstep(0.4, 1.0, rest) : smoothstep(0.0, 1.0, rest);
+          }
+        }
+        ry = hash13(vec3(aR.xy * 53.1, k + 3.0));
+        rz = hash13(vec3(aR.zy * 29.7, k + 11.0));
+      }
+      float s = travel * (0.55 + 0.45 * travel);
+      float boost = style == 2 ? 1.0 : 1.6;
+      vec2 move = dir * dist * w * (0.2 + 1.15 * ry * ry) * boost + perp * (rz * 2.0 - 1.0) * spread * dist * w * 0.7;
+      move *= s;
+      vec2 nz = (vnoise3(vec3((p.xy + move) * 2.2, uTime * 0.22 + 3.0)).xy - 0.5) * 2.0;
+      move += nz * uDispB.y * w * dist * 0.6 * s;
+      p.xy += move;
+      p.z += (rz - 0.5) * w * dist * 0.3 * s * uDispC.y;
+      // Only particles that really travel fade: the intact part of the picture never flickers.
+      alphaMul *= mix(1.0, shown, smoothstep(0.02, 0.2, w)) * (1.0 - uDispB.z * w * s);
+      sizeMul *= 1.0 - 0.3 * w * s;
+    }
   }
 
   // Micro-motion: independent, subtle life layered over the formed image.

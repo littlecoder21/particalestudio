@@ -1,8 +1,8 @@
 /**
  * Applying and capturing presets. A preset describes a complete *look*: it resets the active layer's look sections and the
  * scene settings to defaults and layers the patch on top, so presets never accumulate leftovers from each other. The
- * images, the layer transform and the particle count / resolution / seed of the user's project are never touched unless the
- * preset says so.
+ * images, the layer transform, the chosen effect areas and the particle count / resolution / seed of the user's project are
+ * never touched unless the preset says so.
  */
 import { cloneProject, findLayer, normalizeProject } from "../core/project";
 import {
@@ -47,7 +47,8 @@ export function applyPreset(project: ImageProject, patch: PresetPatch, layerId: 
     layer.formation = defaultFormation();
     layer.morph = { ...defaultMorph(), mapping: layer.morph.mapping };
     layer.deformers = [];
-    layer.emitter = defaultEmitter();
+    // The chosen part of the picture is the person's selection, like the layer's position: it survives a change of look.
+    layer.emitter = { ...defaultEmitter(), area: { ...layer.emitter.area } };
     if (patch.sampling) mergeInto(layer.sampling as unknown as Obj, patch.sampling as Obj);
     if (patch.depth) mergeInto(layer.depth as unknown as Obj, patch.depth as Obj);
     if (patch.appearance) mergeInto(layer.appearance as unknown as Obj, patch.appearance as Obj);
@@ -58,7 +59,9 @@ export function applyPreset(project: ImageProject, patch: PresetPatch, layerId: 
     layer.deformers = (patch.deformers ?? []).map((d) => ({ ...defaultDeformer(d.type), ...d, id: newId("df") }));
   }
 
+  const dispersionArea = next.environment.dispersion.area;
   next.environment = defaultEnvironment();
+  next.environment.dispersion.area = dispersionArea;
   next.physics = defaultPhysics();
   next.interaction = defaultInteraction();
   next.light = defaultLight();

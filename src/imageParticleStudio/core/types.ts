@@ -292,6 +292,33 @@ export interface LightConfig {
   influence: number;
 }
 
+/** Which part of the picture an effect takes particles from. Image coordinates: u right, v down (v = 0 is the top). */
+export const AREA_SHAPES = ["all", "side", "circle", "paint"] as const;
+export type AreaShape = (typeof AREA_SHAPES)[number];
+/** Resolution of the painted mask (a square grid stretched over the picture). */
+export const AREA_GRID = 96;
+
+export interface AreaMask {
+  shape: AreaShape;
+  /** side: which side of the picture the area is on, radians (0 = right, π/2 = top). */
+  angle: number;
+  /** side: how far the area reaches into the picture, 0..1. */
+  coverage: number;
+  /** circle: centre in image coordinates. */
+  x: number;
+  y: number;
+  /** circle: radius as a share of the image height. */
+  radius: number;
+  softness: number;
+  invert: boolean;
+  /** paint: base64 of AREA_GRID² bytes (0 = off, 255 = fully on); empty = nothing painted yet. */
+  paint: string;
+}
+
+/** How animated dispersion moves: an endless flow, periodic gusts that peel inward, or a slow dissolve-and-reform. */
+export const DISPERSE_STYLES = ["flow", "gust", "breathe"] as const;
+export type DisperseStyle = (typeof DISPERSE_STYLES)[number];
+
 export interface DispersionConfig {
   amount: number;
   /** Direction of the dispersion in the image plane, radians. */
@@ -303,6 +330,20 @@ export interface DispersionConfig {
   noise: number;
   fade: number;
   distance: number;
+  /** Off: the classic still break-up. On: the dispersing particles travel, vanish and are reborn on the picture, forever. */
+  animate: boolean;
+  style: DisperseStyle;
+  /** flow / gust: particles stream back into the picture instead of away from it. */
+  gather: boolean;
+  /** Seconds for one journey (flow) or one gust / breath. */
+  cycle: number;
+  /** gust / breathe: share of the cycle the front needs to cross the picture. */
+  wave: number;
+  /** Seconds the picture stays clean, then the build-up time. */
+  delay: number;
+  ramp: number;
+  /** When not "all", this replaces the directional "fraction intact" gate. */
+  area: AreaMask;
 }
 
 export interface EnvironmentConfig {
@@ -469,6 +510,8 @@ export interface Emitter {
   /** How far the colour has moved to the tint by the end of life. */
   tintAmount: number;
   blend: EmitBlend;
+  /** Which part of the picture launches particles. */
+  area: AreaMask;
 }
 
 /* ───────────────────────────── morph ───────────────────────────── */

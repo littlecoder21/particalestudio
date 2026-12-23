@@ -7,6 +7,8 @@ import { defaultEmitter, defaultProject, makeLayer } from "../../src/imagePartic
 import { normalizeProject } from "../../src/imageParticleStudio/core/project";
 import { DEFORMER_TYPES, FORCE_TYPES, FORMATION_MODES, INTERACTION_MODES, SHAPES, COLOR_MODES } from "../../src/imageParticleStudio/core/types";
 import type { Emitter, ImageProject, Layer } from "../../src/imageParticleStudio/core/types";
+import { encodePaint, paintDab } from "../../src/imageParticleStudio/core/area";
+import { AREA_GRID } from "../../src/imageParticleStudio/core/types";
 import { buildEmitterPool } from "../../src/imageParticleStudio/image/EmitterSources";
 import { emitterSettleTime, emitterSourceKey } from "../../src/imageParticleStudio/core/emitter";
 import { emitterControls } from "../../src/imageParticleStudio/ui/emitterControls";
@@ -185,6 +187,55 @@ function pixelsPerUnit(r: Rig): number {
 
 
 const T = {
+  /** Animated directional dispersion and area masks. */
+  async disperse() {
+    const r = await rig({ count: 9000, width: 240, height: 200 });
+    settle(r, 2);
+    const env = r.project.environment;
+    const base = { ...env.dispersion, amount: 0.9, angle: Math.PI, spread: 0.5, start: 0.45, edgeBias: 0.3, noise: 0.4, fade: 0.5, distance: 0.9, cycle: 3, wave: 0.6, delay: 0.5, ramp: 2, gather: false, style: "flow" as const, animate: true };
+    const at = (t: number, patch: Partial<typeof env.dispersion> = {}) => {
+      env.dispersion = { ...base, ...patch };
+      r.time = t;
+      return r.renderer.capture(frame(r, 0, false));
+    };
+    const clean = at(0, { amount: 0, animate: false });
+    const change = (img: ReturnType<typeof at>) => diffMass(clean, img, 30).n;
+    const out: Record<string, unknown> = {};
+    out.atStart = change(at(0.3));
+    out.growth = [1.2, 2.2, 3.5, 9].map((t) => change(at(t)));
+    out.moving = diffMass(at(9), at(9.35), 30).n;
+    out.pure = diffMass(at(9), at(9), 0).n;
+    // The stream goes where the angle points.
+    const left = diffMass(clean, at(9), 30), right = diffMass(clean, at(9, { angle: 0 }), 30);
+    out.leftDx = left.cx; out.rightDx = right.cx;
+    out.gather = diffMass(at(9), at(9, { gather: true }), 30).n;
+    for (const style of ["gust", "breathe"] as const) {
+      const frames = [6, 7, 8, 9].map((t) => at(t, { style }));
+      out[style] = Math.min(...frames.slice(1).map((f, i) => diffMass(frames[i], f, 30).n));
+      out[`${style}Max`] = Math.max(...frames.map(change));
+    }
+    // Breathe returns to the clean picture at the end of each breath (no front delay, no lead).
+    out.exhale = change(at(0.5 + 3 * 3, { style: "breathe", wave: 0 }));
+    // Areas: only the chosen part moves. Check against the half of the screen that must stay untouched.
+    const area = { ...base.area, shape: "side" as const, angle: Math.PI, coverage: 0.35, softness: 0.1 };
+    const sided = at(9, { area, angle: Math.PI, spread: 0, noise: 0 });
+    const d = diffMass(clean, sided, 30);
+    const box = litBox(clean);
+    out.areaMaxX = (d.maxX - box.minX) / (box.maxX - box.minX);
+    out.areaN = d.n;
+    const painted = new Uint8Array(AREA_GRID * AREA_GRID);
+    paintDab(painted, 0.5, 0.2, 0.14, r.buffer.aspect, false);
+    const paint = at(9, { area: { ...base.area, shape: "paint", paint: encodePaint(painted) }, angle: Math.PI / 2, spread: 0, noise: 0, distance: 0.3 });
+    const dp = diffMass(clean, paint, 30);
+    out.paintMaxY = (dp.maxY - box.minY) / (box.maxY - box.minY);
+    out.paintN = dp.n;
+    out.paintNone = change(at(9, { area: { ...base.area, shape: "paint", paint: "" } }));
+    env.dispersion = { ...base };
+    env.dispersion.area = base.area;
+    r.time = 9;
+    const url = toDataUrl(r.renderer.capture(frame(r, 0, false)));
+    return { ...out, url };
+  },
   info() {
     const c = document.createElement("canvas");
     const gl = c.getContext("webgl2")!;
