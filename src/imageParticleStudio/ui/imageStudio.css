@@ -30,11 +30,11 @@
 .ips-menu button:hover, .ips-menuitem:hover { background: var(--s3-raise); }
 
 /* ───────────── layout ───────────── */
-.ips-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr) 372px; }
-.ips-layers, .ips-inspector { background: var(--s3-panel); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ips-main { flex: 1; min-height: 0; min-width: 0; width: 100%; overflow: hidden; display: grid; grid-template-columns: 236px minmax(0, 1fr) 372px; }
+.ips-layers, .ips-inspector { background: var(--s3-panel); display: flex; flex-direction: column; min-height: 0; min-width: 0; max-width: 100%; overflow: hidden; }
 .ips-layers { border-right: 1px solid var(--s3-line); overflow-y: auto; }
 .ips-inspector { border-left: 1px solid var(--s3-line); }
-.ips-inspector-body { padding-bottom: 40px; }
+.ips-inspector-body { padding-bottom: 40px; width: 100%; max-width: 100%; overflow-x: hidden; }
 .ips-center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .ips-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; }
 .ips-view.drop { outline: 2px dashed var(--s3-acc); outline-offset: -8px; }
@@ -63,6 +63,16 @@
 .ips-row { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; flex-wrap: wrap; }
 .ips-row > .s3-select { flex: 1; margin: 0; }
 .ips-row > .s3-select select { max-width: none; }
+.ips .s3-toggle { position: relative; min-width: 0; }
+.ips .s3-toggle > span { min-width: 0; overflow-wrap: anywhere; padding-right: 46px; }
+.ips .s3-toggle input {
+  right: 0;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+  z-index: 1;
+}
 .ips-input { flex: 1; min-width: 0; background: var(--s3-raise); border: 1px solid var(--s3-line); border-radius: 8px; padding: 7px 9px; }
 .ips-file { display: inline-block; cursor: pointer; }
 .ips-file.disabled { opacity: .4; pointer-events: none; }
