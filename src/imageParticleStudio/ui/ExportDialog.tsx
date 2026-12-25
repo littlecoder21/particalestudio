@@ -5,14 +5,16 @@ import {
   buildClassicJs, buildModuleJs, buildStandaloneHtml, DEFAULT_EXPORT, estimateStandaloneBytes, prepareExportProject, readmeFor,
 } from "../export/payload";
 import type { ExportOptions } from "../export/payload";
+import { buildLeanExport } from "../export/lean";
 import { safeFileName } from "../export/safeName";
 import { exportAnimation } from "../state/operations";
 import { Range, Section, Segmented, Select, TextField, Toggle } from "./controls";
 import { useStudio } from "./context";
 
-type Format = "html" | "zip" | "js" | "module" | "project" | "png" | "sequence" | "video" | "animation";
+type Format = "lean" | "html" | "zip" | "js" | "module" | "project" | "png" | "sequence" | "video" | "animation";
 
 const FORMATS: { id: Format; title: string; note: string; group: "web" | "file" | "media" }[] = [
+  { id: "lean", title: "Lean embed (ZIP)", note: "HTML, CSS, JS for one layer. Transparent, no interaction.", group: "web" },
   { id: "html", title: "Standalone HTML", note: "One self-contained page. Opens by double-click, no server.", group: "web" },
   { id: "zip", title: "Website package (ZIP)", note: "index.html + script + module + project.json + README.", group: "web" },
   { id: "js", title: "JavaScript (script tag)", note: "image-particles.js: embed in any page with a <div data-image-particles>.", group: "web" },
@@ -74,6 +76,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     try {
       if (web && !runtimeJs) throw new Error("The player runtime is still loading. Try again in a moment.");
       switch (format) {
+        case "lean": {
+          setProgress({ done: 0, total: 1, label: "Baking particles" });
+          const zip = await buildZip(await buildLeanExport(prepared, title));
+          downloadBlob(new Blob([zip as BlobPart], { type: "application/zip" }), safeFileName(`${title} lean`, "zip"));
+          break;
+        }
         case "html":
           downloadText(buildStandaloneHtml(prepared, runtimeJs ?? "", title), safeFileName(title, "html"), "text/html");
           break;
