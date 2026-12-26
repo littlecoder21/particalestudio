@@ -8,8 +8,11 @@ import type { ExportOptions } from "../export/payload";
 import { buildLeanExport } from "../export/lean";
 import { safeFileName } from "../export/safeName";
 import { exportAnimation } from "../state/operations";
+import { StudioRuntime } from "../runtime/StudioRuntime";
+import { MainThreadSampler } from "../workers/SamplerBackend";
 import { Range, Section, Segmented, Select, TextField, Toggle } from "./controls";
 import { useStudio } from "./context";
+import type { ImageProject } from "../core/types";
 
 type Format = "lean" | "html" | "zip" | "js" | "module" | "project" | "png" | "sequence" | "video" | "animation";
 
@@ -33,6 +36,17 @@ const SIZES: { label: string; w: number; h: number }[] = [
 
 const kb = (n: number) => (n > 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`);
 
+const withExportFraming = (project: ImageProject, zoom: number, rotationDegrees: number): ImageProject => {
+  const next = structuredClone(project);
+  const rotation = rotationDegrees * Math.PI / 180;
+  next.camera = { ...next.camera, distance: Math.max(0.1, next.camera.distance / zoom) };
+  next.layers = next.layers.map((layer) => ({
+    ...layer,
+    transform: { ...layer.transform, rotation: layer.transform.rotation + rotation },
+  }));
+  return next;
+};
+
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const { project, runtime, notify } = useStudio();
   const [format, setFormat] = useState<Format>("html");
@@ -40,10 +54,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [size, setSize] = useState({ w: 1920, h: 1080 });
   const [fps, setFps] = useState(30);
   const [seconds, setSeconds] = useState(Math.min(30, project.timeline.duration));
+  const [exportZoom, setExportZoom] = useState(1);
+  const [exportRotation, setExportRotation] = useState(0);
   const [runtimeJs, setRuntimeJs] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
   const [error, setError] = useState("");
   const abort = useRef<AbortController | null>(null);
+  const previewCanvas = useRef<HTMLCanvasElement>(null);
+  const previewRuntime = useRef<StudioRuntime | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -67,6 +85,26 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const web = format === "html" || format === "zip" || format === "js" || format === "module";
   const frames = Math.round(seconds * fps);
   const videoType = pickVideoType();
+  const framedProject = useMemo(() => withExportFraming(project, exportZoom, exportRotation), [project, exportZoom, exportRotation]);
+
+  useEffect(() => {
+    if (!media || !previewCanvas.current) return;
+    const rt = new StudioRuntime(previewCanvas.current, framedProject, { sampler: new MainThreadSampler(true), preserveDrawingBuffer: true });
+    previewRuntime.current = rt;
+    rt.resize(640, 360, 1);
+    rt.start();
+    void rt.whenReady();
+    return () => {
+      rt.dispose();
+      if (previewRuntime.current === rt) previewRuntime.current = null;
+    };
+    // The runtime is intentionally created only when the media preview opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media]);
+
+  useEffect(() => {
+    previewRuntime.current?.setProject(framedProject);
+  }, [framedProject]);
 
   const run = async () => {
     setError("");
@@ -112,13 +150,13 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         case "png": {
           setProgress({ done: 0, total: 1, label: "Rendering" });
           const rt = runtime();
-          const blob = await renderStill(prepareExportProject(project, { ...opts, countScale: 1 }), { width: size.w, height: size.h, transparent: opts.transparent, time: rt?.playback.position ?? 0, clock: rt?.clock ?? 0 });
+          const blob = await renderStill(prepareExportProject(framedProject, { ...opts, countScale: 1 }), { width: size.w, height: size.h, transparent: opts.transparent, time: rt?.playback.position ?? 0, clock: rt?.clock ?? 0 });
           downloadBlob(blob, safeFileName(title, "png"));
           break;
         }
         case "sequence": {
           const entries: { path: string; data: Uint8Array }[] = [];
-          const exp = prepareExportProject(project, { ...opts, countScale: 1 });
+          const exp = prepareExportProject(framedProject, { ...opts, countScale: 1 });
           await renderSequence(exp, { width: size.w, height: size.h, transparent: opts.transparent, fps, duration: seconds, signal: controller.signal, onProgress: (done, total) => setProgress({ done, total, label: "Rendering frames" }) }, async (i, png) => {
             entries.push({ path: `frame_${String(i + 1).padStart(4, "0")}.png`, data: new Uint8Array(await png.arrayBuffer()) });
           });
@@ -128,7 +166,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           break;
         }
         case "video": {
-          const exp = prepareExportProject(project, { ...opts, countScale: 1, transparent: false });
+          const exp = prepareExportProject(framedProject, { ...opts, countScale: 1, transparent: false });
           const { blob, type } = await recordVideo(exp, { width: size.w, height: size.h, transparent: false, fps, duration: seconds, signal: controller.signal, onProgress: (done, total) => setProgress({ done, total, label: "Recording" }) });
           downloadBlob(blob, safeFileName(title, type.startsWith("video/mp4") ? "mp4" : "webm"));
           break;
@@ -173,6 +211,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             )}
             {media && (
               <Section title="Output size">
+                <div className="ips-export-preview">
+                  <canvas ref={previewCanvas} aria-label="Export preview" />
+                  <div className="ips-export-framing">
+                    <Range label="Export zoom" value={exportZoom} min={0.25} max={4} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`} onChange={setExportZoom} />
+                    <Range label="Export rotation" value={exportRotation} min={-180} max={180} step={1} fmt={(v) => `${Math.round(v)}°`} onChange={setExportRotation} />
+                    <button type="button" className="s3-btn" onClick={() => { setExportZoom(1); setExportRotation(0); }}>Reset framing</button>
+                  </div>
+                </div>
                 <Select value={`${size.w}x${size.h}`} options={[...SIZES.map((s) => ({ value: `${s.w}x${s.h}`, label: s.label })), ...(SIZES.some((s) => s.w === size.w && s.h === size.h) ? [] : [{ value: `${size.w}x${size.h}`, label: `${size.w} × ${size.h} (viewport)` }])]}
                   onChange={(v) => { const [w, h] = v.split("x").map(Number); setSize({ w, h }); }} />
                 <div className="ips-row">
@@ -183,8 +229,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 {(format === "sequence" || format === "video") && (
                   <>
                     <Segmented value={String(fps)} options={[{ value: "24", label: "24 fps" }, { value: "30", label: "30 fps" }, { value: "60", label: "60 fps" }]} onChange={(v) => setFps(Number(v))} />
-                    <Range label="Length (s)" value={seconds} min={0.5} max={format === "video" ? 60 : 20} step={0.5} onChange={setSeconds} />
-                    <p className="s3-hint">{frames} frames. {format === "video" ? (videoType ? `Recorded in real time (about ${Math.round(seconds)} s), then saved as ${videoType.includes("mp4") ? "MP4" : "WebM"}. Transparent video is not supported by browsers; use the PNG sequence.` : "This browser cannot record video; use the PNG sequence.") : "Frames are rendered one by one with a fixed time step, so the result is identical on every computer."}</p>
+                    <Range label="Length (s)" value={seconds} min={0.5} max={format === "video" ? 100 : 20} step={0.5} onChange={setSeconds} />
+                    <p className="s3-hint">{frames} frames. {format === "video" ? (videoType ? `Browser video uses real-time recording (about ${Math.round(seconds)} s), then saves promptly as ${videoType.includes("mp4") ? "MP4" : "WebM"}. Export speed depends on your GPU. Transparent video is not supported by browsers; use the PNG sequence.` : "This browser cannot record video; use the PNG sequence.") : "Frames are rendered one by one with a fixed time step, so the result is identical on every computer."}</p>
                   </>
                 )}
                 {format === "png" && <p className="s3-hint">Renders the current frame (playhead and view) with the full particle count. Very large sizes need a capable GPU.</p>}

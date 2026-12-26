@@ -101,10 +101,13 @@ export async function recordVideo(project: ImageProject, spec: SequenceSpec & { 
   const type = pickVideoType();
   if (!type) throw new Error("This browser cannot record video. Use the PNG sequence export instead.");
   const { runtime, canvas } = await openRuntime(project, spec, false);
+  let stream: MediaStream | null = null;
   try {
-    const stream = canvas.captureStream(0);
+    stream = canvas.captureStream(spec.fps);
     const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
-    const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: spec.bitrate ?? 12_000_000 });
+    const pixels = spec.width * spec.height;
+    const adaptiveBitrate = pixels >= 3840 * 2160 ? 35_000_000 : pixels >= 1920 * 1080 ? 18_000_000 : 10_000_000;
+    const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: spec.bitrate ?? adaptiveBitrate });
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
     const stopped = new Promise<void>((resolve, reject) => { recorder.onstop = () => resolve(); recorder.onerror = () => reject(new Error("Recording failed")); });
@@ -113,21 +116,26 @@ export async function recordVideo(project: ImageProject, spec: SequenceSpec & { 
     runtime.playback.play();
     runtime.bake();
     runtime.advance(0, { fraction: 1 });
-    recorder.start(250);
+    recorder.start(1000);
+    const frameMs = 1000 / spec.fps;
+    let nextFrame = performance.now();
     for (let i = 0; i < n; i++) {
       if (spec.signal?.aborted) { recorder.stop(); await stopped.catch(() => undefined); throw new DOMException("Export cancelled", "AbortError"); }
-      const t0 = performance.now();
       runtime.advance(1 / spec.fps, { fraction: 1 });
       track.requestFrame?.();
       spec.onProgress?.(i + 1, n);
-      const wait = 1000 / spec.fps - (performance.now() - t0);
-      await new Promise<void>((r) => setTimeout(r, Math.max(0, wait)));
+      nextFrame += frameMs;
+      const renderOverrun = nextFrame - performance.now();
+      await new Promise<void>((r) => setTimeout(r, Math.max(0, renderOverrun)));
+      if (i % 30 === 29) await new Promise<void>((r) => setTimeout(r, 0));
     }
     await new Promise<void>((r) => setTimeout(r, 200));
-    recorder.stop();
+    if (recorder.state !== "inactive") recorder.stop();
     await stopped;
+    if (!chunks.length) throw new Error("The browser produced no video data. Try a smaller resolution or PNG sequence.");
     return { blob: new Blob(chunks, { type: type.split(";")[0] }), type };
   } finally {
+    stream?.getTracks().forEach((track) => track.stop());
     runtime.dispose();
   }
 }

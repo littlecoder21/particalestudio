@@ -176,6 +176,10 @@
 .ips-export { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 18px; overflow: auto; min-height: 0; }
 .ips-formats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; }
 .ips-export-opts { min-width: 0; }
+.ips-export-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
+.ips-export-preview canvas { width: 100%; aspect-ratio: 16 / 9; display: block; background: #05070b; border: 1px solid var(--s3-line); border-radius: 10px; }
+.ips-export-framing { display: grid; gap: 4px; }
+.ips-export-framing .s3-btn { justify-self: start; }
 .ips-error { margin: 0 18px 12px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255, 120, 130, .5); background: rgba(255, 120, 130, .1); color: #ffc2c8; }
 .ips-progress { display: flex; flex-direction: column; gap: 4px; margin: 0 18px 12px; }
 .ips-progress progress { width: 100%; accent-color: var(--s3-acc); }
