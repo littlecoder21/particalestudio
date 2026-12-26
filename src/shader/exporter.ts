@@ -24,23 +24,16 @@ export interface ShaderCodeBundle {
   maskUrl: string | null;
 }
 
-export const EXPORT_FORMATS = [
-  { id: "standaloneHtml", label: "Standalone HTML", file: "shader.html", mime: "text/html" },
-  { id: "html", label: "HTML document", file: "index.html", mime: "text/html" },
-  { id: "css", label: "CSS stylesheet", file: "style.css", mime: "text/css" },
-  { id: "javascript", label: "JavaScript runtime", file: "shader.js", mime: "text/javascript" },
-  { id: "fragment", label: "Fragment shader (GLSL)", file: "shader.frag", mime: "text/plain" },
-  { id: "react", label: "React component (TSX)", file: "ShaderBackground.tsx", mime: "text/plain" },
-] as const;
-
-export type ExportFormatId = (typeof EXPORT_FORMATS)[number]["id"];
-
 export function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "shader";
 }
 
-const escapeHtml = (text: string): string =>
+export const escapeHtml = (text: string): string =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Keeps a project name from closing the CSS / JS / HTML comment it is written into. */
+export const commentSafe = (text: string): string =>
+  text.replace(/\*\//g, "* /").replace(/-{2,}/g, "-").replace(/[\r\n]+/g, " ");
 
 const escapeTemplate = (text: string): string =>
   text.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
@@ -68,7 +61,7 @@ function buildConfig(p: ShaderProject): string {
  * it becomes `: Type` in the React export and disappears in the plain-JS export.
  */
 const RUNTIME = /* js */`
-function createShader(canvas{{T:HTMLCanvasElement}}, isPaused{{T:() => boolean}}){{T:() => void}} {
+function createShader(canvas{{T:HTMLCanvasElement}}, isPaused{{T:() => boolean}}, options{{T:RuntimeOptions}} = {}){{T:() => void}} {
   const noop = () => {};
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "high-performance" });
   if (!gl) {
@@ -154,7 +147,7 @@ function createShader(canvas{{T:HTMLCanvasElement}}, isPaused{{T:() => boolean}}
   /* sizing — the buffer follows the canvas box; quality drops on slow GPUs */
   let quality = 1;
   const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.75) * quality;
+    const dpr = Math.min(window.devicePixelRatio || 1, options.maxDpr || 1.75) * quality;
     const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
     const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) {
@@ -168,7 +161,7 @@ function createShader(canvas{{T:HTMLCanvasElement}}, isPaused{{T:() => boolean}}
   window.addEventListener("resize", resize);
   resize();
 
-  /* pointer — listens on the window so it also works behind page content */
+  /* pointer — the whole window by default, or just the element passed as options.area */
   const M = CONFIG.motion;
   let tx = 0, ty = 0, mx = 0, my = 0, vx = 0, vy = 0, stir = 0, press = 0, down = false, idle = 3.5;
   const ripples{{T:Ripple[]}} = [];
@@ -193,10 +186,13 @@ function createShader(canvas{{T:HTMLCanvasElement}}, isPaused{{T:() => boolean}}
     if (M.ripples) ripples[rippleIndex++ % 4] = { x: tx, y: ty, t0: performance.now() };
   };
   const onUp = () => { down = false; };
-  window.addEventListener("pointermove", onMove);
-  window.addEventListener("pointerdown", onDown);
-  window.addEventListener("pointerup", onUp);
-  window.addEventListener("pointercancel", onUp);
+  const area{{T:GlobalEventHandlers}} = options.area || window;
+  if (options.pointer !== false) {
+    area.addEventListener("pointermove", onMove);
+    area.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
 
   /* animation loop */
   const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -287,8 +283,8 @@ function createShader(canvas{{T:HTMLCanvasElement}}, isPaused{{T:() => boolean}}
     cancelAnimationFrame(raf);
     if (observer) observer.disconnect();
     window.removeEventListener("resize", resize);
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerdown", onDown);
+    area.removeEventListener("pointermove", onMove);
+    area.removeEventListener("pointerdown", onDown);
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onUp);
     GL.deleteProgram(program);
@@ -303,7 +299,7 @@ function createShader(canvas{{T:HTMLCanvasElement}}, isPaused{{T:() => boolean}}
 const runtime = (typed: boolean): string =>
   RUNTIME.replace(/\{\{T:([^}]*)\}\}/g, (_m, type: string) => (typed ? `: ${type}` : ""));
 
-const indent = (text: string, pad: string): string =>
+export const indent = (text: string, pad: string): string =>
   text.split("\n").map((line) => (line ? pad + line : line)).join("\n");
 
 const arraysJson = (): string => JSON.stringify(ARRAY_UNIFORMS);
@@ -313,7 +309,7 @@ const arraysJson = (): string => JSON.stringify(ARRAY_UNIFORMS);
 function buildCss(p: ShaderProject): string {
   const bg = p.palette[0] ?? "#000000";
   const textMask = p.mask.enabled && p.mask.source.kind === "text";
-  return `/* ${p.name} — generated by Particle Studio · Shader Studio */
+  return `/* ${commentSafe(p.name)} — generated by Particle Studio · Shader Studio */
 :root {
   --shader-bg: ${bg};
   color-scheme: dark;
@@ -399,12 +395,35 @@ ${textMask ? `
 `;
 }
 
-function buildHtml(p: ShaderProject, tag: string, inline: { css?: string; js?: string } = {}): string {
+/** What the exported page shows on top of the shader, and how the runtime behaves. */
+export interface PageOptions {
+  /** show the placeholder hero text */
+  content?: boolean;
+  /** empty = the project name */
+  heading?: string;
+  /** empty = a short description of the shader */
+  tagline?: string;
+  /** react to the cursor and touch */
+  pointer?: boolean;
+  /** highest device pixel ratio to render at */
+  maxDpr?: number;
+}
+
+const runtimeOptions = (page: PageOptions): string =>
+  JSON.stringify({ maxDpr: page.maxDpr ?? 1.75, pointer: page.pointer ?? true });
+
+function buildHtml(p: ShaderProject, page: PageOptions, inline: { css?: string; js?: string } = {}): string {
   const title = escapeHtml(p.name);
-  const textHeading = p.mask.enabled && p.mask.source.kind === "text" ? escapeHtml(p.mask.source.text) : title;
-  const heroClass = p.mask.enabled && p.mask.source.kind === "text" ? "hero text-shader-hero" : "hero";
+  /* with a text mask the shader draws the words itself; the heading stays for screen readers */
+  const maskText = p.mask.enabled && p.mask.source.kind === "text" ? p.mask.source.text : null;
+  const heading = escapeHtml(maskText ?? (page.heading?.trim() || p.name));
+  const tagline = escapeHtml(page.tagline?.trim() || `Procedural shader · ${describeShader(p)}`);
   const style = inline.css ? `<style>\n${indent(inline.css, "    ")}\n    </style>` : `<link rel="stylesheet" href="style.css" />`;
   const script = inline.js ? `<script>\n${indent(inline.js.replace(/<\/script/gi, "<\\/script"), "    ")}\n    </script>` : `<script src="shader.js"></script>`;
+  const hero = page.content === false ? "" : `\n    <main class="${maskText === null ? "hero" : "hero text-shader-hero"}">
+      <h1>${heading}</h1>
+      <p>${tagline}</p>
+    </main>`;
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -414,18 +433,14 @@ function buildHtml(p: ShaderProject, tag: string, inline: { css?: string; js?: s
     ${style}
   </head>
   <body>
-    <canvas id="shader-canvas" aria-hidden="true"></canvas>
-    <main class="${heroClass}">
-      <h1>${textHeading}</h1>
-      <p>${escapeHtml(tag)}</p>
-    </main>
+    <canvas id="shader-canvas" aria-hidden="true"></canvas>${hero}
     ${script}
   </body>
 </html>
 `;
 }
 
-function describe(p: ShaderProject): string {
+export function describeShader(p: ShaderProject): string {
   const layers = p.layers.filter((l) => l.visible).length;
   const bits = [GENERATOR_MAP[p.generator].name];
   if (layers > 1) bits.push(`${layers}-layer stack`);
@@ -433,11 +448,20 @@ function describe(p: ShaderProject): string {
   return bits.join(" + ");
 }
 
-function buildJavascript(p: ShaderProject, maskUrl: string | null): string {
-  const frag = escapeTemplate(buildFragmentSource(p));
-  const vert = escapeTemplate(VERTEX_SOURCE);
-  return `/* ${p.name} — generated by Particle Studio · Shader Studio
- * ${describe(p)}
+/** Shader source, settings and the createShader() runtime as plain JavaScript. */
+export function shaderCore(p: ShaderProject, maskUrl: string | null): string {
+  return `  const VERTEX = \`${escapeTemplate(VERTEX_SOURCE)}\`;
+  const FRAGMENT = \`${escapeTemplate(buildFragmentSource(p))}\`;
+  const MASK_URL = ${JSON.stringify(maskUrl)};
+  const ARRAYS = ${arraysJson()};
+
+  const CONFIG = ${buildConfig(p)};
+${indent(runtime(false), "  ")}`;
+}
+
+function buildJavascript(p: ShaderProject, maskUrl: string | null, page: PageOptions): string {
+  return `/* ${commentSafe(p.name)} — generated by Particle Studio · Shader Studio
+ * ${describeShader(p)}
  *
  * Usage:
  *   <canvas id="shader-canvas"></canvas>
@@ -450,19 +474,14 @@ function buildJavascript(p: ShaderProject, maskUrl: string | null): string {
 (function () {
   "use strict";
 
-  const VERTEX = \`${vert}\`;
-  const FRAGMENT = \`${frag}\`;
-  const MASK_URL = ${JSON.stringify(maskUrl)};
-  const ARRAYS = ${arraysJson()};
+${shaderCore(p, maskUrl)}
 
-  const CONFIG = ${buildConfig(p)};
-${indent(runtime(false), "  ")}
-
+  const OPTIONS = ${runtimeOptions(page)};
   window.ShaderFX = { create: createShader, config: CONFIG };
 
   const start = () => {
     const canvas = document.getElementById("shader-canvas");
-    if (canvas) createShader(canvas, () => false);
+    if (canvas) createShader(canvas, () => false, OPTIONS);
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
@@ -470,11 +489,11 @@ ${indent(runtime(false), "  ")}
 `;
 }
 
-function buildReact(p: ShaderProject, maskUrl: string | null): string {
+function buildReact(p: ShaderProject, maskUrl: string | null, page: PageOptions): string {
   const frag = escapeTemplate(buildFragmentSource(p));
   const vert = escapeTemplate(VERTEX_SOURCE);
   return `/**
- * ${p.name} — generated by Particle Studio · Shader Studio
+ * ${commentSafe(p.name)} — generated by Particle Studio · Shader Studio
  *
  * Drop this file into your project and render <ShaderBackground />.
  * The canvas fills its parent, so give the parent a size (or position: fixed; inset: 0).
@@ -489,6 +508,12 @@ interface Ripple {
   x: number;
   y: number;
   t0: number;
+}
+
+interface RuntimeOptions {
+  area?: HTMLElement;
+  maxDpr?: number;
+  pointer?: boolean;
 }
 
 interface ShaderConfig {
@@ -513,6 +538,7 @@ const MASK_URL: string | null = ${JSON.stringify(maskUrl)};
 const ARRAYS: Record<string, number> = ${arraysJson()};
 
 const CONFIG: ShaderConfig = ${buildConfig(p)};
+const OPTIONS: RuntimeOptions = ${runtimeOptions(page)};
 
 ${runtime(true)}
 export interface ShaderBackgroundProps {
@@ -533,7 +559,7 @@ export function ShaderBackground({ className, style, paused = false }: ShaderBac
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    return createShader(canvas, () => pausedRef.current);
+    return createShader(canvas, () => pausedRef.current, OPTIONS);
   }, []);
 
   return (
@@ -559,6 +585,7 @@ Generated by Particle Studio · Shader Studio.
 ## Files
 
 - index.html — page with a full-screen canvas and a placeholder hero
+- all-in-one.html — the same page as a single file
 - style.css — layout (the canvas is fixed behind your content)
 - shader.js — the WebGL2 runtime (shader source${hasMask ? ", mask texture" : ""} and settings are embedded)
 - shader.frag — the fragment shader on its own (GLSL ES 3.00)
@@ -577,21 +604,24 @@ shader defines at the top of the fragment source if you change effects on/off.
 ${hasMask ? `\nThe ${maskDescription} is embedded as MASK_URL (a small PNG data URL). Replace it to change the silhouette.\n` : ""}`;
 }
 
-/** Everything is generated from the same project, so the export matches the preview exactly. */
-export function generateShaderCode(project: ShaderProject, mask: MaskPixels | null = null): ShaderCodeBundle {
-  /* a mask without pixels (still decoding) can't be exported — fall back to no mask */
+/** A mask without pixels (still decoding) can't be exported — fall back to no mask. */
+export function prepareExport(project: ShaderProject, mask: MaskPixels | null): { p: ShaderProject; maskUrl: string | null } {
   const p: ShaderProject = project.mask.enabled && !mask ? { ...project, mask: { ...project.mask, enabled: false } } : project;
-  const maskUrl = p.mask.enabled && mask ? maskPixelsToDataUrl(mask) : null;
-  const tag = `Procedural shader · ${describe(p)}`;
+  return { p, maskUrl: p.mask.enabled && mask ? maskPixelsToDataUrl(mask) : null };
+}
+
+/** Everything is generated from the same project, so the export matches the preview exactly. */
+export function generateShaderCode(project: ShaderProject, mask: MaskPixels | null = null, page: PageOptions = {}): ShaderCodeBundle {
+  const { p, maskUrl } = prepareExport(project, mask);
   const css = buildCss(p);
-  const javascript = buildJavascript(p, maskUrl);
+  const javascript = buildJavascript(p, maskUrl, page);
   return {
-    standaloneHtml: buildHtml(p, tag, { css, js: javascript }),
-    html: buildHtml(p, tag),
+    standaloneHtml: buildHtml(p, page, { css, js: javascript }),
+    html: buildHtml(p, page),
     css,
     javascript,
-    fragment: `// ${p.name} — fragment shader (GLSL ES 3.00), generated by Shader Studio\n// Uniforms are listed below; see shader.js for the values it sets each frame.\n${buildFragmentSource(p)}`,
-    react: buildReact(p, maskUrl),
+    fragment: `// ${commentSafe(p.name)} — fragment shader (GLSL ES 3.00), generated by Shader Studio\n// Uniforms are listed below; see shader.js for the values it sets each frame.\n${buildFragmentSource(p)}`,
+    react: buildReact(p, maskUrl, page),
     json: JSON.stringify({ app: "particle-studio-shader", version: 2, project }, null, 2),
     readme: buildReadme(p, maskUrl !== null),
     maskUrl,
@@ -682,20 +712,6 @@ export function buildZip(entries: ZipEntry[]): Blob {
   ev.setUint32(16, offset, true);
 
   return new Blob([...parts, ...central, end] as unknown as BlobPart[], { type: "application/zip" });
-}
-
-/** The full web bundle: page, stylesheet, runtime, GLSL, project file and React component. */
-export function buildProjectZip(p: ShaderProject, mask: MaskPixels | null = null): Blob {
-  const code = generateShaderCode(p, mask);
-  return buildZip([
-    { name: "index.html", content: code.html },
-    { name: "style.css", content: code.css },
-    { name: "shader.js", content: code.javascript },
-    { name: "shader.frag", content: code.fragment },
-    { name: "project.json", content: code.json },
-    { name: "react/ShaderBackground.tsx", content: code.react },
-    { name: "README.md", content: code.readme },
-  ]);
 }
 
 /* ───────────────────────── project JSON ───────────────────────── */

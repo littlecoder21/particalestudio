@@ -372,6 +372,52 @@
 .export-pane .separate-files { padding: 0 2px; }
 .export-pane .text-action { margin-top: 0; }
 
+/* code export: custom · website · background */
+.export-pane { grid-template-columns: minmax(0, 1fr); }
+.export-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.export-modes button {
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 6px;
+  color: #a6abbc;
+  background: #151823;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font: 700 11px Manrope, sans-serif;
+  cursor: pointer;
+  transition: background .2s, border-color .2s, color .2s;
+}
+.export-modes button.selected { color: #efe8ff; background: rgba(181, 154, 255, .18); border-color: rgba(190, 163, 255, .55); }
+.code-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.code-field { display: block; min-width: 0; color: #aeb3c1; font-size: 10px; }
+.code-field input {
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin-top: 6px;
+  padding: 0 9px;
+  color: #e3e4ee;
+  background: #171a25;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 11px;
+}
+.code-field input::placeholder { color: #666d80; }
+.code-field input:focus-visible, .code-more summary:focus-visible { outline: 2px solid #c09dff; outline-offset: 2px; }
+.code-field small { display: block; margin-top: 5px; color: #777e90; font-size: 9px; line-height: 1.5; }
+.code-field small.warn { color: #f0b46a; }
+.export-pane .toggle-row { margin: 0; padding: 10px 11px; }
+.export-sheet .export-pane .range-control { margin: 2px 0; }
+.code-more summary { padding: 6px 0; color: #ac9ad5; font-size: 10px; font-weight: 700; cursor: pointer; }
+.code-more > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 6px; }
+.code-files { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.code-files::-webkit-scrollbar { display: none; }
+.code-files button { flex: 0 0 auto; font-family: "DM Mono", monospace; }
+.code-steps { margin: 0; padding-left: 16px; color: #8a90a2; font-size: 10px; line-height: 1.7; }
+.code-steps code { color: #cdbfff; font-family: "DM Mono", monospace; overflow-wrap: anywhere; }
+/* iOS zooms the page when a focused field is under 16px */
+@media (pointer: coarse) { .code-field input { font-size: 16px; } }
+
 @media (min-width: 721px) {
   .export-sheet {
     bottom: auto;

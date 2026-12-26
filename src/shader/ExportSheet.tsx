@@ -1,15 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
+import { useEffect, useRef, useState, type ComponentType, type RefObject } from "react";
+import CodeExportPanel from "./CodeExportPanel";
+import { DEFAULT_PACKAGE_SETTINGS } from "./codePackage";
 import { ChoiceGroup } from "./controls";
-import {
-  EXPORT_FORMATS,
-  buildProjectZip,
-  extractProject,
-  generateShaderCode,
-  projectJson,
-  slugify,
-  type ExportFormatId,
-} from "./exporter";
-import { IconClose, IconCode, IconCopy, IconDownload, IconFile, IconImage, IconVideo } from "./icons";
+import { extractProject, projectJson, slugify } from "./exporter";
+import { IconClose, IconCode, IconDownload, IconFile, IconImage, IconVideo } from "./icons";
 import type { MaskPixels } from "./mask";
 import { normalizeProject } from "./project";
 import type { ShaderRenderer } from "./renderer";
@@ -83,7 +77,7 @@ export default function ExportSheet({
   showToast,
 }: ExportSheetProps) {
   const [tab, setTab] = useState<SheetTab>("code");
-  const [codeFormat, setCodeFormat] = useState<ExportFormatId>("standaloneHtml");
+  const [codeSettings, setCodeSettings] = useState(DEFAULT_PACKAGE_SETTINGS);
   const [imageSize, setImageSize] = useState<ImageSizeId>("1080");
   const [imageFormat, setImageFormat] = useState<ImageFormat>("PNG");
   const [videoSeconds, setVideoSeconds] = useState(6);
@@ -111,27 +105,6 @@ export default function ExportSheet({
     },
     [],
   );
-
-  /* generating every format is only worth doing while the code tab is on screen */
-  const code = useMemo(() => (open && tab === "code" ? generateShaderCode(project, mask) : null), [open, tab, project, mask]);
-  const currentFormat = EXPORT_FORMATS.find((f) => f.id === codeFormat) ?? EXPORT_FORMATS[0];
-  const currentCode = code ? code[codeFormat] : "";
-
-  /* the embedded mask is a long base64 string — keep it out of the preview box, not out of the download */
-  const previewCode = useMemo(() => {
-    if (!code || !code.maskUrl || !currentCode.includes(code.maskUrl)) return currentCode;
-    const kb = Math.max(1, Math.round(code.maskUrl.length / 1024));
-    return currentCode.split(code.maskUrl).join(`data:image/png;base64,…(${kb} KB mask texture — included when you copy or download)`);
-  }, [code, currentCode]);
-
-  const copyCode = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast("Copied to clipboard");
-    } catch {
-      showToast("Copy failed — download the file instead");
-    }
-  };
 
   const loadFile = async (file: File | undefined) => {
     if (!file) return;
@@ -216,65 +189,17 @@ export default function ExportSheet({
   const renderPane = () => {
     switch (tab) {
       case "code":
-        return (
-          <div className="export-pane">
-            <p className="field-help">
-              Runs anywhere WebGL2 does. The shader, every setting{project.mask.enabled ? ` and the ${project.mask.source.kind === "text" ? "text" : project.mask.source.kind === "designer" ? "designed geometry" : "image"} mask` : ""} are embedded.
-            </p>
-            <label className="svg-select-control">
-              Format
-              <select value={codeFormat} onChange={(event) => setCodeFormat(event.target.value as ExportFormatId)}>
-                {EXPORT_FORMATS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <textarea className="code-preview" readOnly spellCheck={false} value={previewCode} aria-label="Generated code" />
-            <div className="export-actions">
-              <button type="button" className="svg-upload-button" onClick={() => void copyCode(currentCode)}>
-                <IconCopy size={15} /> Copy
-              </button>
-              <button
-                type="button"
-                className="svg-upload-button"
-                onClick={() => {
-                  downloadText(currentCode, currentFormat.file, currentFormat.mime);
-                  showToast(`${currentFormat.file} downloaded`);
-                }}
-              >
-                <IconDownload size={15} /> Download
-              </button>
-            </div>
-            <button
-              type="button"
-              className="svg-upload-button"
-              onClick={() => {
-                downloadBlob(buildProjectZip(project, mask), `${slugify(project.name)}.zip`);
-                showToast("ZIP downloaded");
-              }}
-            >
-              <IconDownload size={15} /> ZIP · HTML · CSS · JS · GLSL · React
-            </button>
-            <div className="export-actions separate-files">
-              {EXPORT_FORMATS.filter((f) => f.id !== "standaloneHtml").map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className="text-action"
-                  onClick={() => {
-                    if (!code) return;
-                    downloadText(code[f.id], f.file, f.mime);
-                    showToast(`${f.file} downloaded`);
-                  }}
-                >
-                  {f.file}
-                </button>
-              ))}
-            </div>
-          </div>
-        );
+        /* generating the packages is only worth doing while the sheet is open */
+        return open ? (
+          <CodeExportPanel
+            project={project}
+            mask={mask}
+            settings={codeSettings}
+            onChange={setCodeSettings}
+            onDownload={downloadBlob}
+            showToast={showToast}
+          />
+        ) : null;
 
       case "image":
         return (
