@@ -494,6 +494,51 @@ await test("mobile layout: panels switch through the bottom navigation", async (
   await m.close();
 });
 
+for (const phone of [false, true]) {
+  await test(`video export from the dialog ${phone ? "on a phone" : "on a desktop"}: renders, previews, saves`, async () => {
+    const m = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, screen: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, acceptDownloads: true } : { viewport: { width: 1440, height: 860 }, acceptDownloads: true });
+    const vp = await m.newPage();
+    vp.setDefaultTimeout(180000);
+    const errs: string[] = [];
+    vp.on("pageerror", (e: Error) => errs.push(e.message));
+    vp.on("console", (x: any) => { if (x.type() === "error" && !x.text().includes("404")) errs.push(x.text()); });
+    let downloads = 0;
+    vp.on("download", () => downloads++);
+    await vp.goto(url);
+    await vp.waitForSelector(".ips-hud", { state: "attached", timeout: 60000 });
+    await vp.getByRole("button", { name: "Export", exact: true }).click();
+    const dialog = vp.locator("[role=dialog][aria-label=Export]");
+    await dialog.getByRole("radio", { name: /Video \(MP4\)/ }).click();
+    const offered = await dialog.locator(".ips-export-opts input[type=number]").evaluateAll((els: any[]) => els.map((e) => Number(e.value)));
+    expect(offered.every((v: number) => v % 2 === 0 && v <= 1920) && (!phone || Math.min(...offered) <= 1080), `default size ${offered}`);
+    await dialog.locator("select").first().selectOption("720x1280");
+    await dialog.locator(".ips-export-opts input[type=range]").last().fill("1");
+    await vp.screenshot({ path: join(outDir, `ui-video-${phone ? "phone" : "desktop"}-settings.png`) });
+    await dialog.locator("footer button", { hasText: "Export" }).click();
+    await dialog.locator(".ips-result video").waitFor();
+    expect(await dialog.locator("select").first().inputValue() === "720x1280", "exporting must not reset the chosen size");
+    const meta = await dialog.locator(".ips-result video").evaluate(async (v: HTMLVideoElement) => {
+      if (v.readyState < 1) await new Promise((r) => v.addEventListener("loadedmetadata", r, { once: true }));
+      return { w: v.videoWidth, h: v.videoHeight, d: v.duration };
+    });
+    console.log(`      default ${offered.join(" × ")}; result ${meta.w}×${meta.h}, ${meta.d.toFixed(2)} s; ${(await dialog.locator(".ips-result p").innerText()).replace(/\n/g, " ")}`);
+    expect(meta.w === 720 && meta.h === 1280 && Math.abs(meta.d - 1) < 0.05, `wrong video ${JSON.stringify(meta)}`);
+    await sleep(500);
+    await vp.screenshot({ path: join(outDir, `ui-video-${phone ? "phone" : "desktop"}-result.png`) });
+    expect(downloads === (phone ? 0 : 1), `automatic downloads: ${downloads}`);
+    const [download] = await Promise.all([vp.waitForEvent("download"), dialog.getByRole("button", { name: "Save video" }).click()]);
+    const path = join(outDir, `ui-${phone ? "phone" : "desktop"}-${download.suggestedFilename()}`);
+    await download.saveAs(path);
+    expect(download.suggestedFilename().endsWith(".mp4") && statSync(path).size > 2000, "saved file is wrong");
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await dialog.locator(".ips-export-preview canvas").waitFor();
+    await dialog.locator(".s3-x").click();
+    await sleep(800);
+    expect(errs.length === 0, `errors: ${errs.join(" | ")}`);
+    await m.close();
+  });
+}
+
 console.log(problems.length ? `\nconsole problems:\n${problems.map((p) => `  ${p}`).join("\n")}` : "\nno page errors or React warnings");
 await browser.close();
 server.close();

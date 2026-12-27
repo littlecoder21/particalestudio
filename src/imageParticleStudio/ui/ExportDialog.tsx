@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildZip } from "../../studio3d/export/zip";
-import { downloadBlob, downloadText, MAX_EXPORT_SIDE, pickVideoType, recordVideo, renderSequence, renderStill } from "../export/capture";
+import { downloadBlob, downloadText, MAX_EXPORT_SIDE, pickVideoType, renderSequence, renderStill } from "../export/capture";
+import { canEncodeFrames, exportVideo, isMobileDevice } from "../export/video";
+import type { VideoProgress, VideoResult } from "../export/video";
+import { fitVideoSize, videoBitrate } from "../export/videoPlan";
+import type { VideoDetail, VideoQuality } from "../export/videoPlan";
 import {
   buildClassicJs, buildModuleJs, buildStandaloneHtml, DEFAULT_EXPORT, estimateStandaloneBytes, prepareExportProject, readmeFor,
 } from "../export/payload";
@@ -25,16 +29,34 @@ const FORMATS: { id: Format; title: string; note: string; group: "web" | "file" 
   { id: "project", title: "Project (JSON)", note: "Everything, to re-open and keep editing in the studio.", group: "file" },
   { id: "animation", title: "Animation (JSON)", note: "The timeline only.", group: "file" },
   { id: "png", title: "Still image (PNG)", note: "Any resolution up to 8192 px, optional transparent background.", group: "media" },
-  { id: "sequence", title: "PNG sequence (ZIP)", note: "Every frame as a PNG: the most reliable way to make video.", group: "media" },
-  { id: "video", title: "Video (WebM)", note: "Recorded in your browser at real-time speed.", group: "media" },
+  { id: "sequence", title: "PNG sequence (ZIP)", note: "Every frame as a PNG, for video editors. Heavy for phones.", group: "media" },
+  { id: "video", title: "Video (MP4)", note: "Rendered frame by frame, smooth on phones too.", group: "media" },
 ];
 
 const SIZES: { label: string; w: number; h: number }[] = [
   { label: "1280 × 720", w: 1280, h: 720 }, { label: "1920 × 1080", w: 1920, h: 1080 }, { label: "3840 × 2160", w: 3840, h: 2160 },
-  { label: "1080 × 1080", w: 1080, h: 1080 }, { label: "1080 × 1920", w: 1080, h: 1920 },
+  { label: "1080 × 1080", w: 1080, h: 1080 }, { label: "1080 × 1920", w: 1080, h: 1920 }, { label: "720 × 1280", w: 720, h: 1280 },
 ];
 
 const kb = (n: number) => (n > 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`);
+
+/** The viewport's shape at export resolution: longest side 1920 and, on phones (whose encoders stop at 1080p), shortest 1080. */
+const viewportSize = (aspect: number): { w: number; h: number } => {
+  const long = aspect >= 1 ? aspect : 1 / aspect;
+  const short = isMobileDevice() ? Math.min(1080, 1920 / long) : 1920 / long;
+  const fitted = aspect >= 1 ? fitVideoSize(short * long, short) : fitVideoSize(short, short * long);
+  return { w: fitted.width, h: fitted.height };
+};
+
+const videoLabel = (p: VideoProgress): string => {
+  const retry = p.attempt > 1 ? "Retrying with safer settings · " : "";
+  if (p.stage === "preparing") return `${retry}Preparing particles`;
+  if (p.stage === "saving") return `${retry}Saving video`;
+  if (p.stage === "recording") return "Recording";
+  return `${retry}Rendering frames${p.secondsLeft === null ? "" : ` (about ${p.secondsLeft < 90 ? `${p.secondsLeft} s` : `${Math.ceil(p.secondsLeft / 60)} min`} left)`}`;
+};
+
+interface FinishedVideo { result: VideoResult; url: string; file: File }
 
 const withExportFraming = (project: ImageProject, zoom: number, rotationDegrees: number): ImageProject => {
   const next = structuredClone(project);
@@ -56,6 +78,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [seconds, setSeconds] = useState(Math.min(30, project.timeline.duration));
   const [exportZoom, setExportZoom] = useState(1);
   const [exportRotation, setExportRotation] = useState(0);
+  const [quality, setQuality] = useState<VideoQuality>("high");
+  const [detail, setDetail] = useState<VideoDetail>("auto");
+  const [video, setVideo] = useState<FinishedVideo | null>(null);
   const [runtimeJs, setRuntimeJs] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
   const [error, setError] = useState("");
@@ -72,10 +97,23 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const canvas = runtime()?.canvas;
     if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
-      const aspect = canvas.clientWidth / canvas.clientHeight;
-      setSize({ w: 1920, h: Math.max(16, Math.round(1920 / aspect)) });
+      setSize(viewportSize(canvas.clientWidth / canvas.clientHeight));
     }
-  }, [runtime]);
+    // Once per opening: `runtime` is a new function whenever the studio re-renders, which must not undo the chosen size.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The editor behind the dialog stops drawing, so the preview and the export get the whole GPU.
+  useEffect(() => {
+    const editor = runtime();
+    const wasRunning = editor?.running ?? false;
+    editor?.stop();
+    return () => { if (wasRunning) editor?.start(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => { const url = video?.url; return () => { if (url) URL.revokeObjectURL(url); }; }, [video]);
 
   const prepared = useMemo(() => prepareExportProject(project, opts), [project, opts]);
   const particles = prepared.layers.reduce((n, l) => n + l.sampling.count, 0);
@@ -84,11 +122,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const media = format === "png" || format === "sequence" || format === "video";
   const web = format === "html" || format === "zip" || format === "js" || format === "module";
   const frames = Math.round(seconds * fps);
-  const videoType = pickVideoType();
+  const frameEncoder = canEncodeFrames();
+  const canVideo = frameEncoder || pickVideoType() !== null;
+  const videoSize = fitVideoSize(size.w, size.h);
+  const videoBytes = (videoBitrate(videoSize.width, videoSize.height, fps, quality) * seconds) / 8;
+  const showPreview = media && !busy && !video;
   const framedProject = useMemo(() => withExportFraming(project, exportZoom, exportRotation), [project, exportZoom, exportRotation]);
 
   useEffect(() => {
-    if (!media || !previewCanvas.current) return;
+    if (!showPreview || !previewCanvas.current) return;
     const rt = new StudioRuntime(previewCanvas.current, framedProject, { sampler: new MainThreadSampler(true), preserveDrawingBuffer: true });
     previewRuntime.current = rt;
     rt.resize(640, 360, 1);
@@ -98,9 +140,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       rt.dispose();
       if (previewRuntime.current === rt) previewRuntime.current = null;
     };
-    // The runtime is intentionally created only when the media preview opens.
+    // The preview is released while exporting (and recreated afterwards) to leave its GPU memory to the export.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [media]);
+  }, [showPreview]);
 
   useEffect(() => {
     previewRuntime.current?.setProject(framedProject);
@@ -108,6 +150,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const run = async () => {
     setError("");
+    setVideo(null);
     const title = opts.title.trim() || project.name;
     const controller = new AbortController();
     abort.current = controller;
@@ -166,10 +209,19 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           break;
         }
         case "video": {
+          setProgress({ done: 0, total: 1, label: "Preparing particles" });
           const exp = prepareExportProject(framedProject, { ...opts, countScale: 1, transparent: false });
-          const { blob, type } = await recordVideo(exp, { width: size.w, height: size.h, transparent: false, fps, duration: seconds, signal: controller.signal, onProgress: (done, total) => setProgress({ done, total, label: "Recording" }) });
-          downloadBlob(blob, safeFileName(title, type.startsWith("video/mp4") ? "mp4" : "webm"));
-          break;
+          const result = await exportVideo(exp, {
+            width: size.w, height: size.h, fps, duration: seconds, quality, detail, signal: controller.signal,
+            onProgress: (p) => setProgress({ done: p.done, total: p.total, label: videoLabel(p) }),
+          });
+          const name = safeFileName(title, result.extension);
+          const file = new File([result.blob], name, { type: result.blob.type });
+          setVideo({ result, file, url: URL.createObjectURL(result.blob) });
+          // Phones often ignore a download that does not follow a tap, so there the Save and Share buttons do it.
+          if (!isMobileDevice()) downloadBlob(result.blob, name);
+          notify(isMobileDevice() ? "Video ready. Tap Save video below." : "Video ready. Check your downloads.", "ok");
+          return;
         }
       }
       notify("Export ready. Check your downloads.", "ok");
@@ -182,6 +234,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const share = async (file: File) => {
+    try {
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) setError("Sharing failed. Use Save instead.");
+    }
+  };
+  const canShare = !!video && typeof navigator.canShare === "function" && navigator.canShare({ files: [video.file] });
+
   const set = <K extends keyof ExportOptions>(k: K, v: ExportOptions[K]) => setOpts((o) => ({ ...o, [k]: v }));
 
   return (
@@ -191,7 +252,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         <div className="ips-export">
           <div className="ips-formats" role="radiogroup" aria-label="Export format">
             {FORMATS.map((f) => (
-              <button key={f.id} type="button" role="radio" aria-checked={format === f.id} className={`s3-fmt-card${format === f.id ? " on" : ""}`} onClick={() => setFormat(f.id)} disabled={busy}>
+              <button key={f.id} type="button" role="radio" aria-checked={format === f.id} className={`s3-fmt-card${format === f.id ? " on" : ""}`} onClick={() => { setFormat(f.id); setVideo(null); setError(""); }} disabled={busy}>
                 <b>{f.title}</b><small>{f.note}</small>
               </button>
             ))}
@@ -212,7 +273,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             {media && (
               <Section title="Output size">
                 <div className="ips-export-preview">
-                  <canvas ref={previewCanvas} aria-label="Export preview" />
+                  {showPreview && <canvas ref={previewCanvas} aria-label="Export preview" />}
                   <div className="ips-export-framing">
                     <Range label="Export zoom" value={exportZoom} min={0.25} max={4} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`} onChange={setExportZoom} />
                     <Range label="Export rotation" value={exportRotation} min={-180} max={180} step={1} fmt={(v) => `${Math.round(v)}°`} onChange={setExportRotation} />
@@ -230,7 +291,18 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                   <>
                     <Segmented value={String(fps)} options={[{ value: "24", label: "24 fps" }, { value: "30", label: "30 fps" }, { value: "60", label: "60 fps" }]} onChange={(v) => setFps(Number(v))} />
                     <Range label="Length (s)" value={seconds} min={0.5} max={format === "video" ? 100 : 20} step={0.5} onChange={setSeconds} />
-                    <p className="s3-hint">{frames} frames. {format === "video" ? (videoType ? `Browser video uses real-time recording (about ${Math.round(seconds)} s), then saves promptly as ${videoType.includes("mp4") ? "MP4" : "WebM"}. Export speed depends on your GPU. Transparent video is not supported by browsers; use the PNG sequence.` : "This browser cannot record video; use the PNG sequence.") : "Frames are rendered one by one with a fixed time step, so the result is identical on every computer."}</p>
+                    {format === "video" ? (
+                      <>
+                        <Select label="Video quality" value={quality} options={[{ value: "standard", label: "Standard (smaller file)" }, { value: "high", label: "High" }, { value: "max", label: "Maximum (largest file)" }]} onChange={(v) => setQuality(v as VideoQuality)} />
+                        <Select label="Particle detail" value={detail} options={[{ value: "auto", label: "Auto (fewer on phones)" }, { value: "full", label: "All particles" }, { value: "light", label: "Light (fastest)" }]} onChange={(v) => setDetail(v as VideoDetail)} />
+                        <p className="s3-hint">
+                          {!canVideo ? "This browser cannot make video; use the PNG sequence."
+                            : frameEncoder ? `${frames} frames at ${videoSize.width} × ${videoSize.height}, about ${kb(videoBytes)}. Frames are rendered one at a time: a slow phone takes longer, but the video stays smooth. Keep this screen open.`
+                              : `This browser records in real time (about ${Math.round(seconds)} s), so a slow device may stutter. Update the browser for frame-by-frame export.`}
+                          {canVideo && isMobileDevice() && videoBytes > 150_000_000 ? " This is very large for a phone; shorten the clip or lower the quality." : ""}
+                        </p>
+                      </>
+                    ) : <p className="s3-hint">{frames} frames. Frames are rendered one by one with a fixed time step, so the result is identical on every computer.</p>}
                   </>
                 )}
                 {format === "png" && <p className="s3-hint">Renders the current frame (playhead and view) with the full particle count. Very large sizes need a capable GPU.</p>}
@@ -241,6 +313,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
+        {video && (
+          <div className="ips-result">
+            <video src={video.url} controls playsInline muted loop preload="metadata" aria-label="Exported video" />
+            <p className="s3-hint">{video.result.width} × {video.result.height} · {video.result.fps} fps · {video.result.extension.toUpperCase()} · {kb(video.result.blob.size)}{video.result.notes.map((n) => <span key={n}><br />{n}</span>)}</p>
+            <div className="ips-result-actions">
+              <button type="button" className="s3-btn on" onClick={() => downloadBlob(video.result.blob, video.file.name)}>Save video</button>
+              {canShare && <button type="button" className="s3-btn" onClick={() => void share(video.file)}>Share</button>}
+              <button type="button" className="s3-btn" onClick={() => setVideo(null)}>Discard</button>
+            </div>
+          </div>
+        )}
         {error && <p className="ips-error" role="alert">{error}</p>}
         {progress && (
           <div className="ips-progress" role="status">
@@ -251,7 +334,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         <footer>
           {busy && <button type="button" className="s3-btn danger" onClick={() => abort.current?.abort()}>Cancel</button>}
           <button type="button" className="s3-btn" onClick={onClose} disabled={busy}>Close</button>
-          <button type="button" className="s3-btn on" onClick={() => void run()} disabled={busy || (web && !runtimeJs) || (format === "video" && !videoType)}>{busy ? "Working…" : "Export"}</button>
+          <button type="button" className="s3-btn on" onClick={() => void run()} disabled={busy || (web && !runtimeJs) || (format === "video" && !canVideo)}>{busy ? "Working…" : "Export"}</button>
         </footer>
       </div>
     </div>

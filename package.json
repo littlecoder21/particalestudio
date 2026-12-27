@@ -12,6 +12,7 @@
     "test:image:browser": "node tools/image-studio-browser/run.mjs",
     "test:image:export": "tsx tools/image-studio-browser/exportCheck.mts",
     "test:image:ui": "tsx tools/image-studio-browser/uiCheck.mts",
+    "test:image:video": "tsx tools/image-studio-browser/videoCheck.mts",
     "test:2d": "tsx --test tests/studio2d/*.test.ts",
     "test:svg": "tsx --test tests/svgEngine/*.test.ts",
     "test:export:browser": "tsx tools/export-browser-tests/run.ts",

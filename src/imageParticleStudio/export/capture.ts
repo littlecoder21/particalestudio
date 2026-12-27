@@ -94,10 +94,10 @@ export function pickVideoType(): string | null {
 }
 
 /**
- * Records the animation to a video file. Frames are rendered with a fixed step and handed to MediaRecorder one at a time at
+ * Real-time fallback for browsers without WebCodecs (video.ts is the normal path). Frames are rendered with a fixed step and handed to MediaRecorder one at a time at
  * wall-clock pace, so a 6 s clip takes about 6 s (plus start-up) to record.
  */
-export async function recordVideo(project: ImageProject, spec: SequenceSpec & { bitrate?: number }): Promise<{ blob: Blob; type: string }> {
+export async function recordVideo(project: ImageProject, spec: SequenceSpec & { bitrate?: number; fraction?: number }): Promise<{ blob: Blob; type: string }> {
   const type = pickVideoType();
   if (!type) throw new Error("This browser cannot record video. Use the PNG sequence export instead.");
   const { runtime, canvas } = await openRuntime(project, spec, false);
@@ -115,13 +115,14 @@ export async function recordVideo(project: ImageProject, spec: SequenceSpec & { 
     runtime.playback.seek(0);
     runtime.playback.play();
     runtime.bake();
-    runtime.advance(0, { fraction: 1 });
+    const look = { transparent: false, fraction: spec.fraction ?? 1 };
+    runtime.advance(0, look);
     recorder.start(1000);
     const frameMs = 1000 / spec.fps;
     let nextFrame = performance.now();
     for (let i = 0; i < n; i++) {
       if (spec.signal?.aborted) { recorder.stop(); await stopped.catch(() => undefined); throw new DOMException("Export cancelled", "AbortError"); }
-      runtime.advance(1 / spec.fps, { fraction: 1 });
+      runtime.advance(1 / spec.fps, look);
       track.requestFrame?.();
       spec.onProgress?.(i + 1, n);
       nextFrame += frameMs;
@@ -149,7 +150,8 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  // A phone may ask "download this file?" first, so the address has to outlive that question.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export const downloadText = (text: string, filename: string, type = "text/plain"): void => downloadBlob(new Blob([text], { type: `${type};charset=utf-8` }), filename);
