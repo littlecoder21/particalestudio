@@ -41,6 +41,12 @@ import MaskPanel from "./MaskPanel";
 import { PALETTE_LIBRARY, PRESET_GROUPS, SHADER_PRESETS } from "./presets";
 import { DEFAULT_PROJECT, cloneProject, normalizeProject, randomPalette, randomProject } from "./project";
 import { ShaderRenderer, type RendererStats } from "./renderer";
+import { buildRuntimeScene, CURRENT_SKIN } from "./objects3d/scene";
+import ObjectExportSheet from "./objects3d/ObjectExportSheet";
+import ObjectPanel, { type PanelTab } from "./objects3d/ObjectPanel";
+import ObjectStage, { type ObjectStageHandle } from "./objects3d/ObjectStage";
+import { useObjectScene } from "./objects3d/useObjectScene";
+import "./objects3d/objects.css";
 import { newLayer } from "./stack";
 import StackPanel from "./StackPanel";
 import { evenPositions } from "./stops";
@@ -67,10 +73,11 @@ import type { GeometryDocument } from "../geometry/model";
 
 /* ───────────────────────── constants ───────────────────────── */
 
-type SectionId = "presets" | "field" | "stack" | "elements" | "text" | "mask" | "motion" | "color" | "surface" | "effects" | "touch";
+type SectionId = "presets" | "object" | "field" | "stack" | "elements" | "text" | "mask" | "motion" | "color" | "surface" | "effects" | "touch";
 
 const SECTIONS: Array<{ id: SectionId; icon: string; label: string; hint: string; title: string; description: string }> = [
   { id: "presets", icon: "✦", label: "Presets", hint: `${SHADER_PRESETS.length} looks`, title: "Ready-made looks", description: "Start from a finished shader, then make it yours." },
+  { id: "object", icon: "⬢", label: "3D", hint: "50 shapes", title: "3D object builder", description: "Glass, metal, fire and jelly objects that can wear any of your shaders." },
   { id: "field", icon: "◎", label: "Field", hint: "Generator", title: "Base generator", description: "Pick the procedural field and shape it with four knobs." },
   { id: "stack", icon: "▤", label: "Stack", hint: "Layers", title: "Layer stack", description: "Order, blend and mix as many layers as you like." },
   { id: "elements", icon: "❖", label: "Elements", hint: "700 pieces", title: "Element library", description: "Backgrounds, gradients, fields, patterns, light, texture and recipes — 100 of each, tap to add." },
@@ -295,6 +302,29 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
   const [maskBusy, setMaskBusy] = useState(false);
   const appliedDesignerRequestRef = useRef<number | null>(null);
 
+  /* 3D builder */
+  const is3d = section === "object";
+  const objects = useObjectScene();
+  const [objectTab, setObjectTab] = useState<PanelTab>("shape");
+  const [objectExportOpen, setObjectExportOpen] = useState(false);
+  const [visited3d, setVisited3d] = useState(false);
+  const objectStageRef = useRef<ObjectStageHandle>(null);
+  if (is3d && !visited3d) setVisited3d(true);
+  const resolveSkin = useCallback(
+    (name: string): ShaderProject | null =>
+      name === CURRENT_SKIN
+        ? project
+        : (customPresets.find((p) => p.name === name) ?? SHADER_PRESETS.find((p) => p.name === name))?.project ?? null,
+    [project, customPresets],
+  );
+  /* compiled only while the 3D section is open, so editing the flat shader costs nothing extra */
+  const runtimeScene = useMemo(
+    () => (is3d ? buildRuntimeScene(objects.scene, resolveSkin) : null),
+    [is3d, objects.scene, resolveSkin],
+  );
+  const closeObjectExport = useCallback(() => setObjectExportOpen(false), []);
+  const snapshotObjects = useCallback(() => objectStageRef.current?.snapshot() ?? Promise.resolve(null), []);
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<HTMLElement>(null);
@@ -343,13 +373,13 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer) return;
-    if (active) {
+    if (active && !is3d) {
       renderer.start();
       renderer.resize();
     } else {
       renderer.stop();
     }
-  }, [active]);
+  }, [active, is3d]);
 
   /* the image mask: decode the source, build the distance texture, hand it to the GPU */
   const maskEnabled = project.mask.enabled;
@@ -737,8 +767,24 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
 
   /* ───────── panels ───────── */
 
+  const objectCount = objects.scene.objects.length;
+  const objectLabel = `3D · ${objectCount} object${objectCount === 1 ? "" : "s"}`;
+
   const renderSection = (): ReactNode => {
     switch (section) {
+      case "object":
+        return (
+          <ObjectPanel
+            api={objects}
+            tab={objectTab}
+            onTab={setObjectTab}
+            customPresets={customPresets}
+            currentName={project.name}
+            onKick={() => objectStageRef.current?.kick()}
+            onEditShader={() => setSection("presets")}
+            showToast={showToast}
+          />
+        );
       case "presets":
         return (
           <>
@@ -1109,8 +1155,8 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
             {nameInput}
             <span className="m-meta">
               <i className="live-dot" />
-              {stats.fps} fps
-              {stats.quality < 0.99 && <span className="m-res">· {Math.round(stats.quality * 100)}%</span>}
+              {is3d ? "3D builder" : `${stats.fps} fps`}
+              {!is3d && stats.quality < 0.99 && <span className="m-res">· {Math.round(stats.quality * 100)}%</span>}
               <span className="saved-badge">{isSaved ? "Saved" : "Draft"}</span>
             </span>
           </div>
@@ -1126,7 +1172,7 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
             <IconSave size={16} />
             <span className="desktop-label">Save</span>
           </button>
-          <button type="button" className="export-button" onClick={() => setExportOpen(true)} aria-label="Export" title="Export">
+          <button type="button" className="export-button" onClick={() => (is3d ? setObjectExportOpen(true) : setExportOpen(true))} aria-label="Export" title="Export">
             <IconExport size={16} />
             <span className="desktop-label">Export</span>
             {recording && <i className="rec-dot" aria-hidden="true" />}
@@ -1143,26 +1189,30 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
           {!mobile && (
             <div className="preview-head">
               <div>
-                <span className="eyebrow">LIVE SHADER</span>
+                <span className="eyebrow">{is3d ? "3D OBJECTS" : "LIVE SHADER"}</span>
                 <span className="canvas-name">
-                  {nameInput}
-                  <span className="edit-pencil">✎</span>
+                  {is3d ? "Object stage" : nameInput}
+                  {!is3d && <span className="edit-pencil">✎</span>}
                 </span>
               </div>
               <div className="preview-tools">
-                <span className="performance">
-                  <i />
-                  {stats.fps} fps
-                  {stats.quality < 0.99 && <span> · {Math.round(stats.quality * 100)}% res</span>}
-                </span>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={project.playing ? "Pause animation" : "Play animation"}
-                  onClick={() => update("playing", !project.playing)}
-                >
-                  {project.playing ? "Ⅱ" : "▶"}
-                </button>
+                {!is3d && (
+                  <>
+                    <span className="performance">
+                      <i />
+                      {stats.fps} fps
+                      {stats.quality < 0.99 && <span> · {Math.round(stats.quality * 100)}% res</span>}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={project.playing ? "Pause animation" : "Play animation"}
+                      onClick={() => update("playing", !project.playing)}
+                    >
+                      {project.playing ? "Ⅱ" : "▶"}
+                    </button>
+                  </>
+                )}
                 <button type="button" className="icon-button" aria-label="Fullscreen preview" onClick={goFullscreen}>
                   ⛶
                 </button>
@@ -1170,33 +1220,45 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
             </div>
           )}
 
-          <div className="canvas-wrap" ref={wrapRef}>
+          <div className={`canvas-wrap ${is3d ? "is-3d" : ""}`} ref={wrapRef}>
             <canvas ref={canvasRef} aria-label={`${generator.name} shader preview`} />
+            {visited3d && (
+              <ObjectStage
+                ref={objectStageRef}
+                scene={runtimeScene}
+                layout={objects.scene.layout}
+                active={active && is3d}
+                onSelect={objects.select}
+                onMove={objects.move}
+              />
+            )}
             <div className="canvas-caption">
               <i className="pulse-dot" />
               {!mobile && (
                 <>
-                  LIVE SHADER <span className="caption-divider">|</span>{" "}
+                  {is3d ? "DRAG TO THROW · TAP TO SPIN" : "LIVE SHADER"} <span className="caption-divider">|</span>{" "}
                 </>
               )}
-              {generator.name.toUpperCase()}
+              {is3d ? objectLabel.toUpperCase() : generator.name.toUpperCase()}
             </div>
             {mobile && (
               <div className="canvas-tools">
-                <button
-                  type="button"
-                  className="canvas-tool"
-                  aria-label={project.playing ? "Pause animation" : "Play animation"}
-                  onClick={() => update("playing", !project.playing)}
-                >
-                  {project.playing ? <IconPause size={14} /> : <IconPlay size={14} />}
-                </button>
+                {!is3d && (
+                  <button
+                    type="button"
+                    className="canvas-tool"
+                    aria-label={project.playing ? "Pause animation" : "Play animation"}
+                    onClick={() => update("playing", !project.playing)}
+                  >
+                    {project.playing ? <IconPause size={14} /> : <IconPlay size={14} />}
+                  </button>
+                )}
                 <button type="button" className="canvas-tool" aria-label="Fullscreen preview" onClick={goFullscreen}>
                   <IconFullscreen size={15} />
                 </button>
               </div>
             )}
-            {error && (
+            {error && !is3d && (
               <pre className="shader-error" role="alert">
                 {error.slice(0, 700)}
               </pre>
@@ -1213,11 +1275,15 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
             <div className="preview-footer">
               <span>
                 <kbd>✦</kbd>
-                Move over the canvas to play · press for ripples
+                {is3d ? "Grab an object to throw it · drag empty space to turn them all" : "Move over the canvas to play · press for ripples"}
               </span>
               <span className="preview-dimensions">
-                {canvasW} × {canvasH}
-                <i />
+                {!is3d && (
+                  <>
+                    {canvasW} × {canvasH}
+                    <i />
+                  </>
+                )}
                 WEBGL2
               </span>
             </div>
@@ -1240,11 +1306,11 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
               >
                 <span className="dock-bar-label">
                   <span className="sparkle">✦</span>
-                  {generatorLabel}
+                  {is3d ? objectLabel : generatorLabel}
                 </span>
                 <span className="dock-grip" aria-hidden="true" />
                 <span className="dock-bar-actions">
-                  <button type="button" className="bar-icon" aria-label="Reset to preset" title="Reset" onClick={reset}>
+                  <button type="button" className="bar-icon" aria-label={is3d ? "Reset 3D scene" : "Reset to preset"} title="Reset" onClick={is3d ? objects.reset : reset}>
                     <IconReset size={15} />
                   </button>
                   <button
@@ -1293,9 +1359,9 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
                   <footer className="dock-footer">
                     <span>
                       <span className="sparkle">✦</span>
-                      {generatorLabel}
+                      {is3d ? objectLabel : generatorLabel}
                     </span>
-                    <button type="button" onClick={reset}>
+                    <button type="button" onClick={is3d ? objects.reset : reset}>
                       Reset <span>↺</span>
                     </button>
                   </footer>
@@ -1318,6 +1384,15 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
           showToast(`Loaded ${next.name}`);
         }}
         onRecordingChange={setRecording}
+        showToast={showToast}
+      />
+
+      <ObjectExportSheet
+        open={objectExportOpen}
+        scene={objects.scene}
+        resolve={resolveSkin}
+        snapshot={snapshotObjects}
+        onClose={closeObjectExport}
         showToast={showToast}
       />
 
