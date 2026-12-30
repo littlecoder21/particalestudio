@@ -42,7 +42,10 @@ import { PALETTE_LIBRARY, PRESET_GROUPS, SHADER_PRESETS } from "./presets";
 import { DEFAULT_PROJECT, cloneProject, normalizeProject, randomPalette, randomProject } from "./project";
 import { ShaderRenderer, type RendererStats } from "./renderer";
 import { buildRuntimeScene, CURRENT_SKIN } from "./objects3d/scene";
-import ObjectExportSheet from "./objects3d/ObjectExportSheet";
+import { objectExportSource } from "./objects3d/exportSource";
+import { readSceneFile } from "./objects3d/sceneFile";
+import { extractProject } from "./exporter";
+import { shaderExportSource } from "./exportSource";
 import ObjectPanel, { type PanelTab } from "./objects3d/ObjectPanel";
 import ObjectStage, { type ObjectStageHandle } from "./objects3d/ObjectStage";
 import { useObjectScene } from "./objects3d/useObjectScene";
@@ -306,7 +309,6 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
   const is3d = section === "object";
   const objects = useObjectScene();
   const [objectTab, setObjectTab] = useState<PanelTab>("shape");
-  const [objectExportOpen, setObjectExportOpen] = useState(false);
   const [visited3d, setVisited3d] = useState(false);
   const objectStageRef = useRef<ObjectStageHandle>(null);
   if (is3d && !visited3d) setVisited3d(true);
@@ -322,8 +324,6 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
     () => (is3d ? buildRuntimeScene(objects.scene, resolveSkin) : null),
     [is3d, objects.scene, resolveSkin],
   );
-  const closeObjectExport = useCallback(() => setObjectExportOpen(false), []);
-  const snapshotObjects = useCallback(() => objectStageRef.current?.snapshot() ?? Promise.resolve(null), []);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -585,6 +585,44 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
     setSelectedLayer("base");
     setIsSaved(false);
   }, []);
+
+  /* ───────── export: one menu, fed by whichever studio is on screen ───────── */
+
+  const shaderSource = useMemo(
+    () => shaderExportSource(project, maskPixels, () => canvasRef.current, () => rendererRef.current),
+    [project, maskPixels],
+  );
+  const objectSource = useMemo(
+    () => objectExportSource(objects.scene, resolveSkin, project, customPresets, () => objectStageRef.current),
+    [objects.scene, resolveSkin, project, customPresets],
+  );
+
+  /** Project tab → Load JSON: takes a saved shader or a saved 3D scene, whichever studio is open. */
+  const loadExportFile = (text: string): string => {
+    const file = readSceneFile(text);
+    if (!file) {
+      const next = normalizeProject(extractProject(text));
+      applyProject(next, "");
+      if (is3d) setSection("presets");
+      return next.name;
+    }
+    /* shaders the objects wear that this device doesn't have yet join "My presets" */
+    const known = new Set([...SHADER_PRESETS, ...customPresets].map((preset) => preset.name.toLowerCase()));
+    const added = file.presets.filter((preset) => !known.has(preset.name.toLowerCase()));
+    if (added.length) {
+      const next = [...added, ...customPresets];
+      setCustomPresets(next);
+      try {
+        localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
+      } catch {
+        /* storage full or unavailable: they still work for this visit */
+      }
+    }
+    if (file.shader) applyProject(file.shader, "");
+    objects.loadScene(file.scene);
+    setSection("object");
+    return "3D scene";
+  };
 
   const importMask = useCallback(
     async (file: File) => {
@@ -1172,7 +1210,7 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
             <IconSave size={16} />
             <span className="desktop-label">Save</span>
           </button>
-          <button type="button" className="export-button" onClick={() => (is3d ? setObjectExportOpen(true) : setExportOpen(true))} aria-label="Export" title="Export">
+          <button type="button" className="export-button" onClick={() => setExportOpen(true)} aria-label="Export" title="Export">
             <IconExport size={16} />
             <span className="desktop-label">Export</span>
             {recording && <i className="rec-dot" aria-hidden="true" />}
@@ -1374,25 +1412,10 @@ export default function ShaderStudio({ active, modeSwitch, designerRequest }: Sh
 
       <ExportSheet
         open={exportOpen}
-        project={project}
-        mask={maskPixels}
-        canvasRef={canvasRef}
-        rendererRef={rendererRef}
+        source={is3d ? objectSource : shaderSource}
         onClose={() => setExportOpen(false)}
-        onLoadProject={(next) => {
-          applyProject(next, "");
-          showToast(`Loaded ${next.name}`);
-        }}
+        onLoadFile={loadExportFile}
         onRecordingChange={setRecording}
-        showToast={showToast}
-      />
-
-      <ObjectExportSheet
-        open={objectExportOpen}
-        scene={objects.scene}
-        resolve={resolveSkin}
-        snapshot={snapshotObjects}
-        onClose={closeObjectExport}
         showToast={showToast}
       />
 

@@ -6,7 +6,6 @@ import {
   PACKAGE_MODES,
   QUALITY_LEVELS,
   ROOT_TAGS,
-  buildShaderPackage,
   packageZip,
   type BlockHeightId,
   type FileNames,
@@ -15,11 +14,26 @@ import {
   type Quality,
   type RootTag,
 } from "./codePackage";
+import type { ExportSource } from "./exportSource";
 import { IconCopy, IconDownload } from "./icons";
-import type { MaskPixels } from "./mask";
-import type { ShaderProject } from "./types";
 
 const QUALITIES = Object.keys(QUALITY_LEVELS) as Quality[];
+/** the only wording that differs between the two kinds */
+const WORDS = {
+  shader: {
+    pointer: "The shader reacts to the pointer",
+    drawn: "Your text mask draws the words, so no placeholder text is added.",
+    content: "Placeholder content on top of the shader",
+    description: "Shader description",
+  },
+  object: {
+    pointer: "Drag to throw, tap to spin",
+    drawn: "The headline backdrop draws the words, so no placeholder text is added.",
+    content: "Placeholder content on top of the 3D scene",
+    description: "Scene description",
+    custom: "A complete page, plus React and the scene file.",
+  },
+} as const;
 const FILE_FIELDS: Array<{ key: keyof FileNames; label: string }> = [
   { key: "html", label: "HTML file" },
   { key: "css", label: "CSS file" },
@@ -55,21 +69,22 @@ function TextField({ label, value, placeholder, onChange, note, warn }: TextFiel
 }
 
 interface CodeExportPanelProps {
-  project: ShaderProject;
-  mask: MaskPixels | null;
+  source: ExportSource;
   settings: PackageSettings;
   onChange: (settings: PackageSettings) => void;
   onDownload: (blob: Blob, filename: string) => void;
   showToast: (message: string) => void;
 }
 
-export default function CodeExportPanel({ project, mask, settings, onChange, onDownload, showToast }: CodeExportPanelProps) {
+export default function CodeExportPanel({ source, settings, onChange, onDownload, showToast }: CodeExportPanelProps) {
   const [fileIndex, setFileIndex] = useState(0);
-  const pkg = useMemo(() => buildShaderPackage(project, mask, settings), [project, mask, settings]);
+  const pkg = useMemo(() => source.build(settings), [source, settings]);
+  const words = WORDS[source.kind];
 
   const mode = settings.mode;
   const file: PackageFile = pkg.files[fileIndex] ?? (pkg.files[0] as PackageFile);
-  const textMask = project.mask.enabled && project.mask.source.kind === "text";
+  /* a transparent 3D export has no headline backdrop, so it can take a heading again */
+  const clear = source.kind === "object" && settings.transparent && mode !== "custom";
 
   const set = <K extends keyof PackageSettings>(key: K, value: PackageSettings[K]) => onChange({ ...settings, [key]: value });
 
@@ -96,22 +111,22 @@ export default function CodeExportPanel({ project, mask, settings, onChange, onD
   };
 
   const contentFields = () => {
-    if (textMask) return <p className="field-help">Your text mask draws the words, so no placeholder text is added.</p>;
+    if (source.drawnText !== null && !clear) return <p className="field-help">{words.drawn}</p>;
     return (
       <>
         <ToggleRow
           title="Heading and text"
-          description="Placeholder content on top of the shader"
+          description={words.content}
           enabled={settings.content}
           onChange={(value) => set("content", value)}
         />
         {settings.content && (
           <div className="code-pair">
-            <TextField label="Heading" value={settings.heading} placeholder={project.name} onChange={(v) => set("heading", v)} />
+            <TextField label="Heading" value={settings.heading} placeholder={source.name} onChange={(v) => set("heading", v)} />
             <TextField
               label="Text"
               value={settings.tagline}
-              placeholder={mode === "custom" ? "Shader description" : "Your own content"}
+              placeholder={mode === "custom" ? words.description : "Your own content"}
               onChange={(v) => set("tagline", v)}
             />
           </div>
@@ -138,9 +153,18 @@ export default function CodeExportPanel({ project, mask, settings, onChange, onD
           </button>
         ))}
       </div>
-      <p className="field-help">{PACKAGE_MODES.find((m) => m.id === mode)?.hint}</p>
+      <p className="field-help">{mode === "custom" && source.kind === "object" ? WORDS.object.custom : PACKAGE_MODES.find((m) => m.id === mode)?.hint}</p>
 
       {mode === "custom" && contentFields()}
+
+      {source.kind === "object" && mode !== "custom" && (
+        <ToggleRow
+          title="Transparent backdrop"
+          description="Only the objects: your page shows through between them"
+          enabled={settings.transparent}
+          onChange={(value) => set("transparent", value)}
+        />
+      )}
 
       {mode === "website" && (
         <>
@@ -194,7 +218,7 @@ export default function CodeExportPanel({ project, mask, settings, onChange, onD
         <div>
           <ToggleRow
             title="Cursor and touch"
-            description="The shader reacts to the pointer"
+            description={words.pointer}
             enabled={settings.pointer}
             onChange={(value) => set("pointer", value)}
           />

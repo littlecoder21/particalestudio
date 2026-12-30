@@ -1,13 +1,10 @@
-import { useEffect, useRef, useState, type ComponentType, type RefObject } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import CodeExportPanel from "./CodeExportPanel";
 import { DEFAULT_PACKAGE_SETTINGS } from "./codePackage";
 import { ChoiceGroup } from "./controls";
-import { extractProject, projectJson, slugify } from "./exporter";
+import { slugify } from "./exporter";
+import type { ExportSource } from "./exportSource";
 import { IconClose, IconCode, IconDownload, IconFile, IconImage, IconVideo } from "./icons";
-import type { MaskPixels } from "./mask";
-import { normalizeProject } from "./project";
-import type { ShaderRenderer } from "./renderer";
-import type { ShaderProject } from "./types";
 
 /* ───────────────────────── helpers ───────────────────────── */
 
@@ -50,34 +47,33 @@ const downloadText = (text: string, filename: string, mime: string): void =>
 
 interface ExportSheetProps {
   open: boolean;
-  project: ShaderProject;
-  /** the packed image-mask texture currently on screen (embedded into code exports) */
-  mask: MaskPixels | null;
-  canvasRef: RefObject<HTMLCanvasElement>;
-  rendererRef: RefObject<ShaderRenderer | null>;
+  /** what is on screen: the flat shader or the 3D scene */
+  source: ExportSource;
   onClose: () => void;
-  onLoadProject: (project: ShaderProject) => void;
+  /** opens a saved shader or 3D scene and returns its name; throws for any other file */
+  onLoadFile: (text: string) => string;
   onRecordingChange: (recording: boolean) => void;
   showToast: (message: string) => void;
 }
 
 /**
- * One export menu for everything: code, PNG / JPG images, video and project files.
+ * One export menu for everything — shaders and 3D shapes: code, PNG / JPG images, video and project files.
  * It is a bottom sheet on phones and a centred dialog on larger screens.
  */
 export default function ExportSheet({
   open,
-  project,
-  mask,
-  canvasRef,
-  rendererRef,
+  source,
   onClose,
-  onLoadProject,
+  onLoadFile,
   onRecordingChange,
   showToast,
 }: ExportSheetProps) {
   const [tab, setTab] = useState<SheetTab>("code");
-  const [codeSettings, setCodeSettings] = useState(DEFAULT_PACKAGE_SETTINGS);
+  /* each kind keeps its own names and options; a 3D scene starts without placeholder text */
+  const [codeSettings, setCodeSettings] = useState({
+    shader: DEFAULT_PACKAGE_SETTINGS,
+    object: { ...DEFAULT_PACKAGE_SETTINGS, content: false },
+  });
   const [imageSize, setImageSize] = useState<ImageSizeId>("1080");
   const [imageFormat, setImageFormat] = useState<ImageFormat>("PNG");
   const [videoSeconds, setVideoSeconds] = useState(6);
@@ -109,27 +105,27 @@ export default function ExportSheet({
   const loadFile = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const next = normalizeProject(extractProject(await file.text()));
-      onLoadProject(next);
+      const name = onLoadFile(await file.text());
+      showToast(`Loaded ${name}`);
       onClose();
     } catch {
-      showToast("That file isn't a Shader Studio project");
+      showToast("That file isn't a Particle Studio project");
     }
   };
 
   const exportImage = async () => {
-    const renderer = rendererRef.current;
-    if (!renderer) return;
+    const canvas = source.canvas();
+    if (!canvas) return;
     const size = IMAGE_SIZES.find((s) => s.id === imageSize) ?? IMAGE_SIZES[0];
-    const w = size.w || renderer.canvas.width;
-    const h = size.h || renderer.canvas.height;
+    const w = size.w || canvas.width;
+    const h = size.h || canvas.height;
     const jpg = imageFormat === "JPG";
-    const blob = await renderer.snapshot(w, h, jpg ? "image/jpeg" : "image/png");
+    const blob = await source.snapshot(w, h, jpg ? "image/jpeg" : "image/png");
     if (!blob) {
       showToast("Couldn't render the image");
       return;
     }
-    downloadBlob(blob, `${slugify(project.name)}-${w}x${h}.${jpg ? "jpg" : "png"}`);
+    downloadBlob(blob, `${slugify(source.name)}-${w}x${h}.${jpg ? "jpg" : "png"}`);
     showToast(`${imageFormat} saved · ${w} × ${h}`);
   };
 
@@ -138,7 +134,7 @@ export default function ExportSheet({
   };
 
   const startRecording = () => {
-    const canvas = canvasRef.current;
+    const canvas = source.canvas();
     if (!canvas || typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
       showToast("Video recording isn't supported in this browser");
       return;
@@ -156,7 +152,9 @@ export default function ExportSheet({
       return;
     }
     const isMp4 = (recorder.mimeType || mimeType || "").includes("mp4");
-    const fileName = `${slugify(project.name)}.${isMp4 ? "mp4" : "webm"}`;
+    const fileName = `${slugify(source.name)}.${isMp4 ? "mp4" : "webm"}`;
+    const lock = source.lock;
+    lock?.(true);
     const chunks: Blob[] = [];
     const started = performance.now();
     const timer = window.setInterval(() => {
@@ -170,6 +168,7 @@ export default function ExportSheet({
     recorder.onstop = () => {
       window.clearInterval(timer);
       stream.getTracks().forEach((track) => track.stop());
+      lock?.(false);
       setRecording(false);
       onRecordingChange(false);
       setProgress(0);
@@ -192,10 +191,10 @@ export default function ExportSheet({
         /* generating the packages is only worth doing while the sheet is open */
         return open ? (
           <CodeExportPanel
-            project={project}
-            mask={mask}
-            settings={codeSettings}
-            onChange={setCodeSettings}
+            key={source.kind}
+            source={source}
+            settings={codeSettings[source.kind]}
+            onChange={(next) => setCodeSettings((all) => ({ ...all, [source.kind]: next }))}
             onDownload={downloadBlob}
             showToast={showToast}
           />
@@ -226,6 +225,7 @@ export default function ExportSheet({
         return (
           <div className="export-pane">
             <p className="field-help">Records the live canvas to a video file. Leave the preview running while it records.</p>
+            {source.videoNote && <p className="field-help">{source.videoNote}</p>}
             <div className="video-options">
               <label className="svg-select-control">
                 Length
@@ -263,13 +263,17 @@ export default function ExportSheet({
       case "project":
         return (
           <div className="export-pane">
-            <p className="field-help">Save the full project (layers, colours, mask, touch rules) as JSON and load it back any time.</p>
+            <p className="field-help">
+              {source.kind === "shader"
+                ? "Save the full project (layers, colours, mask, touch rules) as JSON and load it back any time."
+                : "Save the 3D scene (objects, materials, layout and the shaders they wear) as JSON. Loading it also brings back the current shader if an object wears it."}
+            </p>
             <div className="export-actions">
               <button
                 type="button"
                 className="svg-upload-button"
                 onClick={() => {
-                  downloadText(projectJson(project), `${slugify(project.name)}.json`, "application/json");
+                  downloadText(source.projectJson(), `${slugify(source.name)}.json`, "application/json");
                   showToast("Project JSON downloaded");
                 }}
               >
@@ -301,7 +305,7 @@ export default function ExportSheet({
         <header className="export-sheet-head">
           <div className="export-sheet-title">
             <b>Export</b>
-            <small>{project.name}</small>
+            <small>{source.title}</small>
           </div>
           <button type="button" className="bar-icon" aria-label="Close export" tabIndex={open ? 0 : -1} onClick={onClose}>
             <IconClose size={16} />

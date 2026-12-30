@@ -15,12 +15,14 @@ out vec4 o;
 void main(){ o = vec4(normalize(vN) * 0.5 + 0.5, 1.0); }`;
 export const VIEW = 2 * Math.tan(Math.PI / 12) * 10;
 
-/* kit: { build: {family: fn}, layout: fn, text?: fn, onSelect?, onMove?, onError? } */
+/* kit: { build: {family: fn}, layout: fn, text?: fn, area?, pointer?, maxDpr?, onSelect?, onMove?, onError? } */
 export function createStage(canvas, kit) {
   const gl = canvas.getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
   if (!gl) return null;
   const parallel = gl.getExtension("KHR_parallel_shader_compile");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /* pointer events can be read from a section that holds its own content: there only objects can be grabbed */
+  const area = kit.area || canvas, shared = area !== canvas;
   const proj = new Float32Array(16);
   let programs = new Map(), meshes = new Map(), skins = [];
   let scene = null, bodies = [], targets = null, textTex = null, drag = null, hover = null;
@@ -131,7 +133,7 @@ export function createStage(canvas, kit) {
     W = r.width;
     H = r.height;
     viewW = (VIEW * W) / H;
-    dpr = Math.min(devicePixelRatio || 1, W < 700 ? 1.5 : 1.75) * quality;
+    dpr = Math.min(devicePixelRatio || 1, W < 700 ? 1.5 : 1.75, kit.maxDpr || 2) * quality;
     const w = Math.round(W * dpr), h = Math.round(H * dpr);
     if (targets && w === BW && h === BH) return;
     BW = canvas.width = w;
@@ -415,27 +417,32 @@ export function createStage(canvas, kit) {
     }
     return best;
   }
+  /* links, buttons and fields keep their clicks */
+  function busy(e) {
+    return shared && !!e.target.closest && !!e.target.closest("a,button,input,select,textarea,label,summary,[contenteditable],[role=button]");
+  }
   function down(e) {
-    if (e.button) return;
+    if (e.button || busy(e)) return;
     const [x, y] = at(e), b = pick(x, y);
-    if (!b && e.pointerType === "touch") return;
+    /* empty space turns everything, but not when it is part of someone else's content */
+    if (!b && (e.pointerType === "touch" || (shared && e.target !== canvas))) return;
     e.preventDefault();
     drag = { b, x, y, t: performance.now(), moved: 0 };
     try {
-      canvas.setPointerCapture(e.pointerId);
+      area.setPointerCapture(e.pointerId);
     } catch {
       /* the pointer can already be gone */
     }
     if (!b) return;
     b.v = [0, 0, 0];
-    canvas.classList.add("grabbing");
+    area.style.cursor = "grabbing";
     if (kit.onSelect) kit.onSelect(b.id);
   }
   function move(e) {
     const [x, y] = at(e);
     if (!drag) {
-      hover = e.pointerType === "touch" ? null : pick(x, y);
-      canvas.classList.toggle("over", !!hover);
+      hover = e.pointerType === "touch" || busy(e) ? null : pick(x, y);
+      area.style.cursor = hover ? "grab" : "";
       return;
     }
     const now = performance.now(), dt = Math.max(8, now - drag.t) / 1000, dx = x - drag.x, dy = y - drag.y, b = drag.b;
@@ -457,7 +464,7 @@ export function createStage(canvas, kit) {
     if (!drag) return;
     const { b, moved, t } = drag;
     drag = null;
-    canvas.classList.remove("grabbing");
+    area.style.cursor = "";
     if (!b) return;
     if (performance.now() - t > 90) b.v = [0, 0, 0];
     if (e.type === "pointerup" && moved < 6) {
@@ -476,7 +483,7 @@ export function createStage(canvas, kit) {
   }
   function touch(e) {
     const [x, y] = at(e.touches[0]);
-    if (pick(x, y)) e.preventDefault();
+    if (!busy(e) && pick(x, y)) e.preventDefault();
   }
   function leave() {
     if (!drag) hover = null;
@@ -495,9 +502,10 @@ export function createStage(canvas, kit) {
     scene = null;
     if (current) set(current);
   }
-  const events = [["pointerdown", down], ["pointermove", move], ["pointerup", up], ["pointercancel", up], ["pointerleave", leave], ["webglcontextlost", lost], ["webglcontextrestored", restored]];
-  for (const [name, fn] of events) canvas.addEventListener(name, fn);
-  canvas.addEventListener("touchstart", touch, { passive: false });
+  const events = kit.pointer === false ? [] : [["pointerdown", down], ["pointermove", move], ["pointerup", up], ["pointercancel", up], ["pointerleave", leave], ["touchstart", touch]];
+  for (const [name, fn] of events) area.addEventListener(name, fn, { passive: false });
+  canvas.addEventListener("webglcontextlost", lost);
+  canvas.addEventListener("webglcontextrestored", restored);
   const sizes = new ResizeObserver(() => {
     resize();
     if (scene && targets) render();
@@ -511,7 +519,7 @@ export function createStage(canvas, kit) {
   document.addEventListener("visibilitychange", run);
   resize();
 
-  return {
+  const stage = {
     set,
     setActive(value) {
       on = value;
@@ -525,21 +533,72 @@ export function createStage(canvas, kit) {
         if (scene.drop) b.v = [(Math.random() - 0.5) * 4, 2 + Math.random() * 3, 0];
       }
     },
-    snapshot() {
-      return new Promise((done) => {
-        if (scene && targets) render();
-        canvas.toBlob(done, "image/png");
-      });
-    },
     destroy() {
       on = false;
       run();
       sizes.disconnect();
       seen.disconnect();
       document.removeEventListener("visibilitychange", run);
-      for (const [name, fn] of events) canvas.removeEventListener(name, fn);
-      canvas.removeEventListener("touchstart", touch);
+      for (const [name, fn] of events) area.removeEventListener(name, fn);
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", restored);
       programs.forEach((e) => gl.deleteProgram(e.p));
     },
   };
+  /* preview-only:start — the studio's Image and Video export tabs; left out of exported code */
+  stage.lock = (value) => {
+    /* a recording keeps one resolution from start to end */
+    frames = value ? -Infinity : 0;
+  };
+  stage.snapshot = (width, height, type = "image/png") => new Promise((done) => {
+    if (!scene || !targets) {
+      canvas.toBlob(done, type, 0.95);
+      return;
+    }
+    const before = { W, H, BW, BH, viewW };
+    const poses = bodies.map((b) => ({ p: [...b.p], v: [...b.v], w: [...b.w], lv: [...b.lv], s: b.s }));
+    const fit = Math.min(1, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) / Math.max(width, height));
+    const w = Math.round(width * fit), h = Math.round(height * fit);
+    const custom = w > 0 && h > 0 && (w !== BW || h !== BH);
+    const resizeTo = (bw, bh) => {
+      BW = canvas.width = bw;
+      BH = canvas.height = bh;
+      makeTargets();
+      paintBackdrop();
+    };
+    if (custom) {
+      W = w / dpr;
+      H = h / dpr;
+      viewW = (VIEW * W) / H;
+      /* lay the objects out again for the new shape of the picture */
+      bodies.forEach((b, i) => {
+        const f = kit.layout(b.o, i, bodies.length, clock, W / H), k = (10 - f[3]) / 10;
+        if (scene.drop) b.p[0] *= viewW / before.viewW;
+        else b.p = [(f[0] - 0.5) * viewW * k, (0.5 - f[1]) * VIEW * k + Math.sin(clock * 0.9 + i * 1.3) * 0.08 * scene.float, f[3]];
+        b.s = f[2] * VIEW * k;
+      });
+      step(0);
+      resizeTo(w, h);
+    }
+    render();
+    let picture = canvas;
+    if (type === "image/jpeg") {
+      /* JPG has no transparency: put the scene colour behind */
+      picture = document.createElement("canvas");
+      picture.width = BW;
+      picture.height = BH;
+      const ctx = picture.getContext("2d");
+      ctx.fillStyle = `rgb(${scene.bg.map((v) => Math.round(v * 255)).join(",")})`;
+      ctx.fillRect(0, 0, BW, BH);
+      ctx.drawImage(canvas, 0, 0);
+    }
+    picture.toBlob(done, type, 0.95);
+    if (!custom) return;
+    ({ W, H, viewW } = before);
+    bodies.forEach((b, i) => Object.assign(b, poses[i]));
+    resizeTo(before.BW, before.BH);
+    render();
+  });
+  /* preview-only:end */
+  return stage;
 }

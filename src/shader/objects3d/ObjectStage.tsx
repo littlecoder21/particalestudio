@@ -14,7 +14,9 @@ const LAYOUT: Record<LayoutId, Layout> = {
 
 export interface ObjectStageHandle {
   kick: () => void;
-  snapshot: () => Promise<Blob | null>;
+  canvas: () => HTMLCanvasElement | null;
+  snapshot: (width: number, height: number, type: string) => Promise<Blob | null>;
+  lock: (value: boolean) => void;
 }
 
 interface ObjectStageProps {
@@ -69,7 +71,9 @@ const ObjectStage = forwardRef<ObjectStageHandle, ObjectStageProps>(function Obj
 
   useImperativeHandle(ref, () => ({
     kick: () => stageRef.current?.kick(),
-    snapshot: () => stageRef.current?.snapshot() ?? Promise.resolve(null),
+    canvas: () => canvasRef.current,
+    snapshot: (width, height, type) => stageRef.current?.snapshot(width, height, type) ?? Promise.resolve(null),
+    lock: (value) => stageRef.current?.lock(value),
   }), []);
 
   return (

@@ -58,6 +58,10 @@ export interface StageKit {
   build: Families;
   layout: Layout;
   text?: (ctx: CanvasRenderingContext2D, w: number, h: number, text: string) => void;
+  /** element that receives the pointer, when it is not the canvas itself */
+  area?: HTMLElement;
+  pointer?: boolean;
+  maxDpr?: number;
   onSelect?: (id: string) => void;
   onMove?: (id: string, x: number, y: number) => void;
   onError?: (message: string) => void;
@@ -67,6 +71,9 @@ export interface Stage {
   set: (scene: RuntimeScene) => void;
   setActive: (active: boolean) => void;
   kick: () => void;
-  snapshot: () => Promise<Blob | null>;
   destroy: () => void;
+  /** preview only: hold the resolution while a video records */
+  lock: (value: boolean) => void;
+  /** preview only: a picture at any size (0 × 0 = as shown) */
+  snapshot: (width: number, height: number, type?: string) => Promise<Blob | null>;
 }

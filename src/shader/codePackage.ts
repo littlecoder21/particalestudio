@@ -1,11 +1,13 @@
 /**
- * Code export packages for Shader Studio.
+ * Code export packages for Shader Studio — shared by the flat shader and the 3D builder.
  *
  *   custom     — a complete page (plus the React component, GLSL and project file)
  *   website    — a self-contained block to paste into an existing page
  *   background — a layer that goes behind the content of a section you already have
  *
- * Every mode runs the same GLSL and createShader() runtime as the live preview export.
+ * A PackageSubject describes what is being packaged; everything around it (snippet, scoped CSS,
+ * demo page, README, class and file names, ZIP) is written once, here.
+ * The flat shader runs createShader(); 3D scenes run createStage() (objects3d/exportScene.ts).
  */
 import {
   buildZip,
@@ -71,6 +73,8 @@ export interface PackageSettings {
   opacity: number;
   /** black veil over the background so text stays readable, 0–70 */
   dim: number;
+  /** 3D scenes only: drop the backdrop so the page shows through between the objects */
+  transparent: boolean;
   files: { website: FileNames; background: FileNames };
 }
 
@@ -93,6 +97,7 @@ export const DEFAULT_PACKAGE_SETTINGS: PackageSettings = {
   hostSelector: "",
   opacity: 100,
   dim: 0,
+  transparent: false,
   files: DEFAULT_FILE_NAMES,
 };
 
@@ -193,12 +198,44 @@ function fallbackGradient(p: ShaderProject): string {
   return `linear-gradient(135deg, ${first}, ${middle} 55%, ${last})`;
 }
 
-interface MountOptions {
+export interface MountOptions {
   id: string;
   /** which element feels the pointer */
   area: "root" | "parent";
   pointer: boolean;
   maxDpr: number;
+}
+
+/** Anything the three code export types can package. */
+export interface PackageSubject {
+  name: string;
+  /** what the comments, demo pages and READMEs call it */
+  noun: string;
+  /** the script mounts into elements carrying this data attribute */
+  attribute: string;
+  /** window.<api>[id].init() / .destroy() */
+  api: string;
+  /** CSS background painted behind the canvas: visible without JavaScript or WebGL2 */
+  fallback: string;
+  /** words the art draws itself, so the HTML heading is for screen readers only */
+  drawnText: string | null;
+  maskUrl: string | null;
+  /** the script for the website and background modes */
+  mount: (options: MountOptions, fileName: string) => string;
+  /** README lines that differ between kinds */
+  notes: {
+    script: string;
+    tune: (js: string) => string;
+    backgroundTune: (css: string, js: string) => string;
+    clicks: string;
+    fallback: string;
+  };
+  /** the files of the "Custom code" mode, plus the name of their main script */
+  custom: (options: { content: boolean; heading: string; tagline: string; pointer: boolean; maxDpr: number }) => {
+    files: PackageFile[];
+    maskUrl: string | null;
+    script: string;
+  };
 }
 
 /**
@@ -309,15 +346,14 @@ const DEMO_BASE_CSS = `body { margin: 0; font-family: system-ui, -apple-system, 
 /* ───────────────────────── website integration ───────────────────────── */
 
 function websiteFiles(
-  p: ShaderProject,
-  maskUrl: string | null,
+  subject: PackageSubject,
   s: PackageSettings,
   id: string,
   names: FileNames,
 ): PackageFile[] {
   const height = (BLOCK_HEIGHTS.find((h) => h.id === s.height) ?? BLOCK_HEIGHTS[1]).css;
-  const maskText = textMaskOf(p);
-  const heading = escapeHtml(s.heading.trim() || p.name);
+  const { name, noun, attribute, api, maskUrl, notes, drawnText: maskText } = subject;
+  const heading = escapeHtml(s.heading.trim() || name);
   const tagline = escapeHtml(s.tagline.trim() || "Replace this text with your own content.");
   const tag = ROOT_TAGS.includes(s.tag) ? s.tag : "section";
 
@@ -327,13 +363,13 @@ function websiteFiles(
       ? `    <h2 class="${id}__title">${heading}</h2>\n    <p class="${id}__text">${tagline}</p>\n`
       : "";
 
-  const block = `<${tag} class="${id}" data-ps-shader="${id}">
+  const block = `<${tag} class="${id}" ${attribute}="${id}">
   <div class="${id}__content">
 ${inner}    <!-- put your own content here -->
   </div>
 </${tag}>`;
 
-  const css = `/* ${commentSafe(p.name)} — ${names.css}
+  const css = `/* ${commentSafe(name)} — ${names.css}
    Every rule is scoped to .${id}, so the rest of your page is left alone. */
 .${id} {
   --ps-height: ${height};
@@ -350,7 +386,7 @@ ${inner}    <!-- put your own content here -->
   width: 100%;
   min-height: var(--ps-height);
   border-radius: var(--ps-radius);
-  background: ${fallbackGradient(p)};
+  background: ${subject.fallback};
   color: var(--ps-text);
 }
 
@@ -389,7 +425,7 @@ ${inner}    <!-- put your own content here -->
   opacity: 0.85;
 }
 ${maskText !== null ? `
-/* the shader draws the words; this heading is for screen readers */
+/* the ${noun} draws the words; this heading is for screen readers */
 .${id}__hidden {
   position: absolute;
   width: 1px;
@@ -400,12 +436,7 @@ ${maskText !== null ? `
 }
 ` : ""}`;
 
-  const js = mountScript(
-    p,
-    maskUrl,
-    { id, area: "root", pointer: s.pointer, maxDpr: QUALITY_LEVELS[s.quality] },
-    scriptHeader(p, names.js, id),
-  );
+  const js = subject.mount({ id, area: "root", pointer: s.pointer, maxDpr: QUALITY_LEVELS[s.quality] }, names.js);
 
   const snippet = `<!-- 1. In <head>:  <link rel="stylesheet" href="${names.css}"> -->
 
@@ -417,21 +448,21 @@ ${block}
 `;
 
   const demo = demoPage(
-    `${escapeHtml(p.name)} — website integration demo`,
+    `${escapeHtml(name)} — website integration demo`,
     `${DEMO_BASE_CSS}\n.demo-copy { max-width: 46rem; margin: 0 auto; padding: 48px 24px; line-height: 1.6; }\n\n${css}`,
-    `<p class="demo-copy">This paragraph belongs to your page. The shader block below is self-contained.</p>\n${block}\n<p class="demo-copy">The page carries on normally after the block.</p>`,
+    `<p class="demo-copy">This paragraph belongs to your page. The ${noun} block below is self-contained.</p>\n${block}\n<p class="demo-copy">The page carries on normally after the block.</p>`,
     js,
   );
 
-  const readme = `# ${p.name} — website integration
+  const readme = `# ${name} — website integration
 
-A shader block for an existing page. Its CSS only targets .${id}.
+A ${noun} block for an existing page. Its CSS only targets .${id}.
 
 ## Files
 
 - ${names.html} — the block to paste in
 - ${names.css} — scoped styles
-- ${names.js} — the WebGL2 runtime, shader and settings${maskUrl ? " (mask included)" : ""}
+- ${names.js} — ${notes.script}${maskUrl ? " (mask included)" : ""}
 - demo.html — a working example in one file; open it first
 
 ## Install
@@ -445,12 +476,12 @@ A shader block for an existing page. Its CSS only targets .${id}.
 ## Adjust
 
 - Height, corners and text colour: --ps-height, --ps-radius, --ps-text at the top of ${names.css}.
-- Colours and motion of the shader: CONFIG in ${names.js}.
+- ${notes.tune(names.js)}
 - Several copies of the block can share one script. Each uses its own WebGL context, and browsers
   limit how many can be open (usually around 16).
-- React, Vue and similar: call window.ParticleShaders["${id}"].init() after the block is in the DOM,
+- React, Vue and similar: call window.${api}["${id}"].init() after the block is in the DOM,
   and .destroy() before removing it.
-- Without WebGL2 or JavaScript the block shows a gradient made from the shader's colours.
+- ${notes.fallback}
 `;
 
   return [
@@ -465,8 +496,7 @@ A shader block for an existing page. Its CSS only targets .${id}.
 /* ───────────────────────── section background ───────────────────────── */
 
 function backgroundFiles(
-  p: ShaderProject,
-  maskUrl: string | null,
+  subject: PackageSubject,
   s: PackageSettings,
   id: string,
   names: FileNames,
@@ -474,10 +504,10 @@ function backgroundFiles(
 ): PackageFile[] {
   const opacity = clamp(s.opacity, 20, 100) / 100;
   const dim = s.dim > 0 ? clamp(s.dim, 0, 70) / 100 : 0;
-  const maskText = textMaskOf(p);
-  const layer = `<div class="${id}" data-ps-shader="${id}" aria-hidden="true"></div>`;
+  const { name, noun, attribute, api, maskUrl, notes, drawnText: maskText } = subject;
+  const layer = `<div class="${id}" ${attribute}="${id}" aria-hidden="true"></div>`;
 
-  const css = `/* ${commentSafe(p.name)} — ${names.css}
+  const css = `/* ${commentSafe(name)} — ${names.css}
    A background layer for one section. It takes no space and catches no clicks. */
 
 /* The section that holds the layer becomes its frame.
@@ -506,7 +536,7 @@ ${selector ? `
   border-radius: inherit;
   pointer-events: none !important;
   opacity: ${opacity};
-  background: ${fallbackGradient(p)};
+  background: ${subject.fallback};
 }
 
 .${id} > .${id}__canvas {
@@ -519,7 +549,7 @@ ${selector ? `
   margin: 0 !important;
 }
 ${dim > 0 ? `
-/* veil that keeps text readable on top of bright shaders */
+/* veil that keeps text readable on top of bright ${noun}s */
 .${id}::after {
   content: "";
   position: absolute;
@@ -528,12 +558,7 @@ ${dim > 0 ? `
 }
 ` : ""}`;
 
-  const js = mountScript(
-    p,
-    maskUrl,
-    { id, area: "parent", pointer: s.pointer, maxDpr: QUALITY_LEVELS[s.quality] },
-    scriptHeader(p, names.js, id),
-  );
+  const js = subject.mount({ id, area: "parent", pointer: s.pointer, maxDpr: QUALITY_LEVELS[s.quality] }, names.js);
 
   const snippet = `<!-- 1. In <head>:  <link rel="stylesheet" href="${names.css}"> -->
 
@@ -545,7 +570,7 @@ ${layer}
 `;
 
   const demo = demoPage(
-    `${escapeHtml(p.name)} — section background demo`,
+    `${escapeHtml(name)} — section background demo`,
     `${DEMO_BASE_CSS}
 .demo-hero { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: 100vh; padding: 48px 24px; box-sizing: border-box; text-align: center; color: #fff; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.4); }
 .demo-hero h1 { margin: 0; font-size: clamp(2.2rem, 8vw, 5rem); line-height: 1.02; }
@@ -557,22 +582,22 @@ ${css}`,
     `<section class="demo-hero">
   ${layer}
   <h1${maskText !== null ? ' style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)"' : ""}>${escapeHtml(maskText ?? "Your existing section")}</h1>
-  <p>This content was not changed. The shader sits behind it.</p>
+  <p>This content was not changed. The ${noun} sits behind it.</p>
   <button type="button" onclick="this.textContent = 'Clicks still work'">Try this button</button>
 </section>
 <p class="demo-next">The next section is unaffected.</p>`,
     js,
   );
 
-  const readme = `# ${p.name} — section background
+  const readme = `# ${name} — section background
 
-Puts the shader behind a section you already have.
+Puts the ${noun} behind a section you already have.
 
 ## Files
 
 - ${names.html} — the one line to paste in
 - ${names.css} — styles for the layer
-- ${names.js} — the WebGL2 runtime, shader and settings${maskUrl ? " (mask included)" : ""}
+- ${names.js} — ${notes.script}${maskUrl ? " (mask included)" : ""}
 - demo.html — a working example in one file; open it first
 
 ## Install
@@ -589,15 +614,15 @@ Puts the shader behind a section you already have.
 
 - The layer is position:absolute, so it takes no space.
 - z-index:-1 inside an isolated section puts it above the section's own background and below its content.
-- pointer-events:none lets every click and scroll through.
+- ${notes.clicks}
 - The section only gains position:relative and isolation:isolate.
 ${selector ? `  Your selector (${selector}) gets those two as well.\n` : ""}
 ## Good to know
 
 - The section sets the size. A section with no height shows no background.
-- A solid background on an element inside the section covers the shader; make it transparent.
-- Opacity and the dark veil are in ${names.css}; colours and motion are in CONFIG in ${names.js}.
-- React, Vue and similar: call window.ParticleShaders["${id}"].init() after the layer is in the DOM,
+- A solid background on an element inside the section covers the ${noun}; make it transparent.
+- ${notes.backgroundTune(names.css, names.js)}
+- React, Vue and similar: call window.${api}["${id}"].init() after the layer is in the DOM,
   and .destroy() before removing it.
 - :has() needs a current browser. In older ones, add position:relative; isolation:isolate to the section.
 `;
@@ -613,18 +638,15 @@ ${selector ? `  Your selector (${selector}) gets those two as well.\n` : ""}
 
 /* ───────────────────────── package ───────────────────────── */
 
-export function buildShaderPackage(
-  project: ShaderProject,
-  mask: MaskPixels | null,
-  settings: PackageSettings = DEFAULT_PACKAGE_SETTINGS,
-): ShaderPackage {
-  const slug = slugify(project.name);
+/** The three code export types for any subject. */
+export function buildPackage(subject: PackageSubject, settings: PackageSettings): ShaderPackage {
+  const slug = slugify(subject.name);
   const autoClass = cleanClassName(`ps-${slug}`, "ps-shader");
   const mode = settings.mode;
 
   if (mode === "custom") {
-    const code = generateShaderCode(project, mask, {
-      content: settings.content || textMaskOf(project) !== null,
+    const custom = subject.custom({
+      content: settings.content || subject.drawnText !== null,
       heading: settings.heading,
       tagline: settings.tagline,
       pointer: settings.pointer,
@@ -633,24 +655,14 @@ export function buildShaderPackage(
     return {
       mode,
       zipName: `${slug}-custom.zip`,
-      maskUrl: code.maskUrl,
+      maskUrl: custom.maskUrl,
       className: autoClass,
-      fileNames: { html: "index.html", css: "style.css", js: "shader.js" },
+      fileNames: { html: "index.html", css: "style.css", js: custom.script },
       selectorRejected: false,
-      files: [
-        { name: "all-in-one.html", content: code.standaloneHtml, mime: MIME.html },
-        { name: "index.html", content: code.html, mime: MIME.html },
-        { name: "style.css", content: code.css, mime: MIME.css },
-        { name: "shader.js", content: code.javascript, mime: MIME.js },
-        { name: "react/ShaderBackground.tsx", content: code.react, mime: MIME.text },
-        { name: "shader.frag", content: code.fragment, mime: MIME.text },
-        { name: "project.json", content: code.json, mime: MIME.json },
-        { name: "README.md", content: code.readme, mime: MIME.text },
-      ],
+      files: custom.files,
     };
   }
 
-  const { p, maskUrl } = prepareExport(project, mask);
   const names = fileNamesFor(mode, settings.files[mode]);
 
   if (mode === "website") {
@@ -658,11 +670,11 @@ export function buildShaderPackage(
     return {
       mode,
       zipName: `${slug}-website-integration.zip`,
-      maskUrl,
+      maskUrl: subject.maskUrl,
       className: id,
       fileNames: names,
       selectorRejected: false,
-      files: websiteFiles(p, maskUrl, settings, id, names),
+      files: websiteFiles(subject, settings, id, names),
     };
   }
 
@@ -671,12 +683,61 @@ export function buildShaderPackage(
   return {
     mode,
     zipName: `${slug}-background.zip`,
-    maskUrl,
+    maskUrl: subject.maskUrl,
     className: id,
     fileNames: names,
     selectorRejected: settings.hostSelector.trim() !== "" && selector === "",
-    files: backgroundFiles(p, maskUrl, settings, id, names, selector),
+    files: backgroundFiles(subject, settings, id, names, selector),
   };
+}
+
+/* ───────────────────────── the flat shader ───────────────────────── */
+
+function shaderSubject(project: ShaderProject, mask: MaskPixels | null): PackageSubject {
+  /* only the website and background modes embed the mask here; custom code prepares its own */
+  const { p, maskUrl } = prepareExport(project, mask);
+  return {
+    name: project.name,
+    noun: "shader",
+    attribute: "data-ps-shader",
+    api: "ParticleShaders",
+    fallback: fallbackGradient(p),
+    drawnText: textMaskOf(project),
+    maskUrl,
+    mount: (options, fileName) => mountScript(p, maskUrl, options, scriptHeader(p, fileName, options.id)),
+    notes: {
+      script: "the WebGL2 runtime, shader and settings",
+      tune: (js) => `Colours and motion of the shader: CONFIG in ${js}.`,
+      backgroundTune: (css, js) => `Opacity and the dark veil are in ${css}; colours and motion are in CONFIG in ${js}.`,
+      clicks: "pointer-events:none lets every click and scroll through.",
+      fallback: "Without WebGL2 or JavaScript the block shows a gradient made from the shader's colours.",
+    },
+    custom: (options) => {
+      const code = generateShaderCode(project, mask, options);
+      return {
+        maskUrl: code.maskUrl,
+        script: "shader.js",
+        files: [
+          { name: "all-in-one.html", content: code.standaloneHtml, mime: MIME.html },
+          { name: "index.html", content: code.html, mime: MIME.html },
+          { name: "style.css", content: code.css, mime: MIME.css },
+          { name: "shader.js", content: code.javascript, mime: MIME.js },
+          { name: "react/ShaderBackground.tsx", content: code.react, mime: MIME.text },
+          { name: "shader.frag", content: code.fragment, mime: MIME.text },
+          { name: "project.json", content: code.json, mime: MIME.json },
+          { name: "README.md", content: code.readme, mime: MIME.text },
+        ],
+      };
+    },
+  };
+}
+
+export function buildShaderPackage(
+  project: ShaderProject,
+  mask: MaskPixels | null,
+  settings: PackageSettings = DEFAULT_PACKAGE_SETTINGS,
+): ShaderPackage {
+  return buildPackage(shaderSubject(project, mask), settings);
 }
 
 export const packageZip = (pkg: ShaderPackage): Blob => buildZip(pkg.files);

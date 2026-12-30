@@ -76,13 +76,15 @@ export function useObjectScene() {
 
   const shuffle = () => setScene(shuffleScene);
 
-  const reset = () => {
-    const next = defaultScene();
+  /** replaces the whole scene, e.g. from a saved file */
+  const loadScene = (next: ObjectScene) => {
     setScene(next);
     setSelectedId(next.objects[0]?.id ?? "");
   };
 
-  return { scene, selected, select: setSelectedId, patchScene, patchSelected, setMaterial, move, add, duplicate, remove, shuffle, reset };
+  const reset = () => loadScene(defaultScene());
+
+  return { scene, selected, select: setSelectedId, patchScene, patchSelected, setMaterial, move, add, duplicate, remove, shuffle, loadScene, reset };
 }
 
 export type ObjectSceneApi = ReturnType<typeof useObjectScene>;
