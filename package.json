@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test:3d": "tsx --test tests/studio3d/*.test.ts",
+    "test:objects3d": "tsx --test tests/objects3d/*.test.ts",
     "test:image": "tsx --test tests/imageParticleStudio/*.test.ts",
     "test:image:browser": "node tools/image-studio-browser/run.mjs",
     "test:image:export": "tsx tools/image-studio-browser/exportCheck.mts",

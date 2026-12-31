@@ -26,7 +26,7 @@ const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 
 /* ───────── curves and outlines ───────── */
 
-function catmull(points: number[][], closed: boolean, perSpan: number): number[][] {
+export function catmull(points: number[][], closed: boolean, perSpan: number): number[][] {
   const n = points.length;
   const at = (i: number): number[] => points[closed ? (i + n) % n : Math.max(0, Math.min(n - 1, i))]!;
   const out: number[][] = [];
@@ -44,7 +44,7 @@ function catmull(points: number[][], closed: boolean, perSpan: number): number[]
 const curve = (n: number, fn: (t: number) => P3, closed = true): P3[] =>
   range(closed ? n : n + 1).map((i) => fn(i / n));
 
-const regular = (n: number, radius: number, turn = Math.PI / 2): P2[] =>
+export const regular = (n: number, radius: number, turn = Math.PI / 2): P2[] =>
   range(n).map((i) => [Math.cos(turn + (i / n) * TAU) * radius, Math.sin(turn + (i / n) * TAU) * radius]);
 
 const area = (loop: P2[]): number =>
@@ -136,7 +136,7 @@ const PHI = (1 + Math.sqrt(5)) / 2;
 const signs = [-1, 1];
 const cycle = (a: number, b: number, c: number): P3[] => [[a, b, c], [c, a, b], [b, c, a]];
 
-const ringAt = (n: number, radius: number, y: number, offset = 0): P3[] =>
+export const ringAt = (n: number, radius: number, y: number, offset = 0): P3[] =>
   range(n).map((i) => [Math.cos(offset + (i / n) * TAU) * radius, y, Math.sin(offset + (i / n) * TAU) * radius]);
 
 /* ───────── tubes and turned profiles ───────── */
@@ -171,7 +171,7 @@ const shape = (group: ShapeGroup, id: string, name: string, make: () => ShapeSpe
 const arc = (cx: number, cy: number, r: number, from: number, to: number, n: number): P2[] =>
   range(n + 1).map((i) => [cx + Math.cos(from + ((to - from) * i) / n) * r, cy + Math.sin(from + ((to - from) * i) / n) * r]);
 
-function moon(): P2[] {
+export function moon(): P2[] {
   const [r1, r2, cx, cy] = [0.56, 0.47, 0.25, 0.13];
   const d = Math.hypot(cx, cy);
   const a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
@@ -184,7 +184,7 @@ function moon(): P2[] {
   ];
 }
 
-function cloud(): P2[] {
+export function cloud(): P2[] {
   const puffs: Array<[number, number, number]> = [[-0.32, -0.04, 0.26], [-0.02, 0.12, 0.34], [0.32, -0.02, 0.25], [0, -0.08, 0.26]];
   return range(72).map((i) => {
     const a = (i / 72) * TAU;
@@ -307,6 +307,11 @@ export const SHAPE_MAP: Record<string, ShapeDef> = Object.fromEntries(SHAPES.map
 
 /** Every geometry family a spec calls, including the parts of a group. */
 export function familiesOf(spec: ShapeSpec, into = new Set<string>()): Set<string> {
+  /* an edited shape is a wrapper around the real family */
+  if (spec[0] === "fit") {
+    for (const [name] of (spec[7] as [string][] | undefined) ?? []) into.add(name);
+    return familiesOf(spec[1] as ShapeSpec, into);
+  }
   into.add(spec[0]);
   if (spec[0] === "group") for (const [part] of spec[1] as Array<[ShapeSpec, P3]>) familiesOf(part, into);
   return into;

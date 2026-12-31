@@ -145,22 +145,32 @@ export function createStage(canvas, kit) {
     let m = meshes.get(spec);
     if (m) return m;
     const data = buildShape(kit.build, spec);
-    const vao = gl.createVertexArray();
+    const vao = gl.createVertexArray(), buffer = gl.createBuffer();
     gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     for (let i = 0; i < 3; i++) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, i * 12);
     }
     gl.bindVertexArray(null);
-    m = { vao, count: data.length / 9 };
+    m = { vao, buffer, count: data.length / 9 };
     meshes.set(spec, m);
     return m;
+  }
+  /* meshes of shapes that left the scene give their GPU memory back */
+  function dispose(keep) {
+    meshes.forEach((m, spec) => {
+      if (keep.includes(spec)) return;
+      gl.deleteVertexArray(m.vao);
+      gl.deleteBuffer(m.buffer);
+      meshes.delete(spec);
+    });
   }
   function set(next) {
     const textChanged = !scene || scene.text !== next.text;
     scene = next;
+    dispose(next.shapes);
     const old = new Map(bodies.map((b) => [b.id, b]));
     bodies = scene.objects.map((o, i) => {
       const b = old.get(o.id) || {
@@ -213,7 +223,7 @@ export function createStage(canvas, kit) {
         for (let m = 0; m < 3; m++) b.p[m] += b.v[m] * dt;
       }
       if (scene.drop || b.free > 0) {
-        const r = b.s * 0.55, wall = Math.max(0, viewW / 2 - r), floor = -VIEW / 2 + r;
+        const r = b.s * 0.55, wall = Math.max(0, viewW / 2 - r), floor = (scene.ground ? scene.ground.y : -VIEW / 2) + r;
         if (Math.abs(b.p[0]) > wall) {
           b.p[0] = Math.sign(b.p[0]) * wall;
           b.v[0] *= -0.7;
@@ -281,8 +291,17 @@ export function createStage(canvas, kit) {
     });
   }
   function draw(b) {
-    const o = b.o, pr = scene.programs[o.m], main = program(pr.vs, pr.fs), back = pr.back ? program(pr.vs, BACK_FS) : null;
-    if (!ready(main) || (back && !ready(back))) return;
+    const o = b.o;
+    let pr = scene.programs[o.m], main = program(pr.vs, pr.fs), back = pr.back ? program(pr.vs, BACK_FS) : null;
+    if (ready(main) && (!back || ready(back))) b.pr = pr;
+    else {
+      /* keep the last finish on screen while a new shader compiles */
+      if (!b.pr) return;
+      pr = b.pr;
+      main = program(pr.vs, pr.fs);
+      back = pr.back ? program(pr.vs, BACK_FS) : null;
+      if (!ready(main) || (back && !ready(back))) return;
+    }
     const [sx, sy, r] = screenOf(b), R = r * 2.4;
     const x0 = clamp(Math.floor((sx - R) * dpr), 0, BW), x1 = clamp(Math.ceil((sx + R) * dpr), 0, BW);
     const y0 = clamp(Math.floor((H - sy - R) * dpr), 0, BH), y1 = clamp(Math.ceil((H - sy + R) * dpr), 0, BH);
@@ -292,6 +311,7 @@ export function createStage(canvas, kit) {
     const values = {
       uProj: proj, uModel: M, uTime: clock, uP: o.p, uLag: lag, uShell: 0, uTint: o.tint, uMix: o.mix, uScale: o.scale,
       uRes: [BW, BH], uCenter: [sx * dpr, (H - sy) * dpr], uPx: r * dpr, uHot: b.hot, uScene: 0, uBack: 1, uSkin: 2,
+      ...o.fx, ...scene.light,
     };
     const m = mesh(scene.shapes[o.g]);
     gl.viewport(0, 0, BW, BH);
@@ -347,6 +367,21 @@ export function createStage(canvas, kit) {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
   }
+  /* each object's shade on the floor, thrown away from the key light and fading with height */
+  function shadows(g) {
+    const out = new Float32Array(48);
+    bodies.slice(0, 12).forEach((b, i) => {
+      const height = b.p[1] - g.y, lift = Math.max(0, height);
+      const sunk = clamp(1 + height / Math.max(0.2, b.s * 0.5), 0, 1);
+      out.set([
+        b.p[0] - (g.light[0] / g.light[1]) * lift * 0.6,
+        b.p[2] - (g.light[2] / g.light[1]) * lift * 0.6,
+        b.s * 0.55 * (1 + g.softness * lift * 0.3),
+        (g.intensity * sunk) / (1 + lift * 0.22),
+      ], i * 4);
+    });
+    return out;
+  }
   function render() {
     const f = 1 / Math.tan(Math.PI / 12);
     proj.set([(f * H) / W, 0, 0, 0, 0, f, 0, 0, 0, 0, -40.1 / 39.9, -1, 0, 0, -8 / 39.9, 0]);
@@ -361,7 +396,9 @@ export function createStage(canvas, kit) {
       if (ready(e)) {
         bind(2, bd.skin < 0 ? null : skins[bd.skin].tex);
         bind(3, scene.text ? textTex : null);
-        use(e, { uBg: scene.bg, uRes: [BW, BH], uTime: clock, uSkin: 2, uText: 3 });
+        const g = scene.ground;
+        use(e, { uBg: scene.bg, uBg2: scene.bg2, uRes: [BW, BH], uTime: clock, uSkin: 2, uText: 3 });
+        if (g) use(e, { uView: VIEW, uFloor: [g.y, g.softness], uFloorColor: g.color, "uShadow[0]": shadows(g) });
         full();
       }
     }
@@ -543,6 +580,7 @@ export function createStage(canvas, kit) {
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("webglcontextrestored", restored);
       programs.forEach((e) => gl.deleteProgram(e.p));
+      dispose([]);
     },
   };
   /* preview-only:start — the studio's Image and Video export tabs; left out of exported code */

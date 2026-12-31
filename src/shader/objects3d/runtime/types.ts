@@ -34,6 +34,8 @@ export interface RuntimeObject {
   scale: number;
   x: number;
   y: number;
+  /** uniforms of the extended material shader; absent while every extra control is neutral */
+  fx?: Record<string, number | number[]>;
 }
 
 export interface RuntimeScene {
@@ -49,6 +51,11 @@ export interface RuntimeScene {
   collide: boolean;
   drop: boolean;
   free: boolean;
+  /** uniforms of the lit material shaders; absent while the lights are untouched */
+  light?: Record<string, number | number[]>;
+  /** second background colour of a gradient */
+  bg2?: number[];
+  ground?: { y: number; color: number[]; intensity: number; softness: number; light: number[] };
 }
 
 export type Layout = (object: RuntimeObject, index: number, count: number, time: number, aspect: number) => number[];

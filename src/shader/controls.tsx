@@ -19,6 +19,8 @@ interface RangeControlProps {
   display?: string;
   /** Double-click / double-tap the label to jump back to this value. */
   reset?: number;
+  /** tap the read-out to type an exact number, and show a reset button while changed */
+  editable?: boolean;
 }
 
 interface DragState {
@@ -49,10 +51,12 @@ const SCROLL_SLOP = 9;
  * `touch-action: pan-y` on the track lets the browser scroll vertically on its
  * own while horizontal drags are delivered to this component.
  */
-export function RangeControl({ label, value, min, max, step, onChange, display, reset }: RangeControlProps) {
+export function RangeControl({ label, value, min, max, step, onChange, display, reset, editable }: RangeControlProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const drag = useRef<DragState | null>(null);
   const [active, setActive] = useState(false);
+  /* the text being typed, or null while the read-out is shown */
+  const [typed, setTyped] = useState<string | null>(null);
 
   const span = max - min || 1;
   const ratio = Math.min(1, Math.max(0, (value - min) / span));
@@ -148,11 +152,46 @@ export function RangeControl({ label, value, min, max, step, onChange, display, 
 
   const readout = display ?? formatValue(value, step);
 
+  const enter = () => {
+    const next = typed === null ? NaN : parseFloat(typed.replace(",", "."));
+    setTyped(null);
+    if (Number.isFinite(next)) commit(snap(next));
+  };
+
   return (
     <div className="range-control">
       <span className="range-title">
         <span onDoubleClick={reset === undefined ? undefined : () => commit(snap(reset))}>{label}</span>
-        <span className="range-value">{readout}</span>
+        {!editable ? (
+          <span className="range-value">{readout}</span>
+        ) : typed !== null ? (
+          <input
+            className="range-entry"
+            type="text"
+            inputMode="decimal"
+            aria-label={`${label} value`}
+            autoFocus
+            value={typed}
+            onFocus={(event) => event.target.select()}
+            onChange={(event) => setTyped(event.target.value)}
+            onBlur={enter}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") enter();
+              else if (event.key === "Escape") setTyped(null);
+            }}
+          />
+        ) : (
+          <span className="range-tools">
+            {reset !== undefined && value !== reset && (
+              <button type="button" className="range-reset" aria-label={`Reset ${label}`} title="Reset" onClick={() => onChange(reset)}>
+                ↺
+              </button>
+            )}
+            <button type="button" className="range-value range-edit" title="Type a value" onClick={() => setTyped(String(value))}>
+              {readout}
+            </button>
+          </span>
+        )}
       </span>
       <div
         ref={trackRef}

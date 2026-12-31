@@ -1,12 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { blob, box, extrude, group, lathe, poly, tube } from "./runtime/geometry.js";
+import { FAMILIES } from "./geometry";
 import { layoutDrop, layoutFree, layoutGrid, layoutOrbit, layoutRow, layoutTower } from "./runtime/layouts.js";
 import { createStage } from "./runtime/stage.js";
 import { paintText } from "./runtime/text.js";
-import type { Families, Layout, RuntimeScene, Stage } from "./runtime/types";
+import type { Layout, RuntimeScene, Stage } from "./runtime/types";
 import type { LayoutId } from "./scene";
 
-export const FAMILIES = { box, lathe, poly, extrude, tube, blob, group } as unknown as Families;
+export { FAMILIES };
 
 const LAYOUT: Record<LayoutId, Layout> = {
   free: layoutFree, orbit: layoutOrbit, row: layoutRow, grid: layoutGrid, tower: layoutTower, drop: layoutDrop,

@@ -1,7 +1,12 @@
 /** The editable 3D scene (what the builder changes) and how it compiles to what the stage draws. */
 import { hexToRgb } from "../builder";
 import type { ShaderProject } from "../types";
+import { cleanGeometry, shapeSpec } from "./geometry";
+import { cleanLights, compileLights } from "./lights";
 import { MATERIAL_MAP, MATERIALS, materialProgram, type Mapping } from "./materials";
+import type { ParamValues } from "./params";
+import { cleanModifiers, type Modifier } from "./modifiers";
+import { cleanSurface, cleanTexture, surfaceUniforms } from "./surface";
 import type { RuntimeProgram, RuntimeScene, RuntimeSkin, ShapeSpec } from "./runtime/types";
 import { shakeGlsl } from "./shake";
 import { SHAPE_MAP, SHAPES } from "./shapes";
@@ -24,10 +29,18 @@ export const CURRENT_SKIN = "*";
 export interface ObjectItem {
   id: string;
   shape: string;
+  /** geometry controls moved away from the preset */
+  geo: ParamValues;
+  /** applied in order on top of the geometry */
+  mods: Modifier[];
   material: string;
   tint: string;
   size: number;
   params: [number, number, number, number];
+  /** material controls moved away from the material's own values */
+  surface: ParamValues;
+  /** skin transform and grade moved away from neutral */
+  tex: ParamValues;
   skin: string;
   mapping: Mapping;
   mix: number;
@@ -48,6 +61,8 @@ export interface ObjectScene {
   spin: number;
   float: number;
   collide: boolean;
+  /** lights, environment and ground moved away from the studio set-up */
+  lights: ParamValues;
 }
 
 export const MAX_OBJECTS = 12;
@@ -61,10 +76,14 @@ export function makeObject(shape: string, material: string, patch: Partial<Objec
   return {
     id: newId(),
     shape,
+    geo: {},
+    mods: [],
     material: def.id,
     tint: def.tint,
     size: 1,
     params: [...def.params],
+    surface: {},
+    tex: {},
     skin: NO_SKIN,
     mapping: "wrap",
     mix: 0.9,
@@ -78,7 +97,7 @@ export function makeObject(shape: string, material: string, patch: Partial<Objec
 /** Picking a material brings its own tint and slider values with it. */
 export function applyMaterial(item: ObjectItem, material: string): ObjectItem {
   const def = MATERIAL_MAP[material] ?? MATERIALS[0]!;
-  return { ...item, material: def.id, tint: def.tint, params: [...def.params] };
+  return { ...item, material: def.id, tint: def.tint, params: [...def.params], surface: {} };
 }
 
 export function defaultScene(): ObjectScene {
@@ -99,6 +118,7 @@ export function defaultScene(): ObjectScene {
     spin: 1,
     float: 1,
     collide: true,
+    lights: {},
   };
 }
 
@@ -118,6 +138,10 @@ export function readScene(value: unknown): ObjectScene {
     const params = item.params.map((p, i) => num(entry.params?.[i], p, 0, 1)) as ObjectItem["params"];
     return [{
       ...item,
+      geo: cleanGeometry(entry.shape, entry.geo),
+      mods: cleanModifiers(entry.mods),
+      surface: cleanSurface(MATERIAL_MAP[item.material]!, entry.surface),
+      tex: cleanTexture(entry.tex),
       id: typeof entry.id === "string" ? entry.id : item.id,
       tint: isHex(entry.tint) ? entry.tint : item.tint,
       size: num(entry.size, 1, 0.3, 2),
@@ -141,6 +165,7 @@ export function readScene(value: unknown): ObjectScene {
     spin: num(raw.spin, 1, 0, 3),
     float: num(raw.float, 1, 0, 3),
     collide: raw.collide !== false,
+    lights: cleanLights(raw.lights),
   };
 }
 
@@ -148,49 +173,84 @@ const pick = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list
 
 /** A fresh mix of shapes and materials, keeping the count and each object's skin. */
 export function shuffleScene(scene: ObjectScene): ObjectScene {
-  return { ...scene, objects: scene.objects.map((item) => applyMaterial({ ...item, shape: pick(SHAPES).id }, pick(MATERIALS).id)) };
+  return { ...scene, objects: scene.objects.map((item) => applyMaterial({ ...item, shape: pick(SHAPES).id, geo: {}, mods: [] }, pick(MATERIALS).id)) };
 }
 
 /* ───────────── compile ───────────── */
 
+/* each body returns the backdrop's colour before any floor or headline */
 const BACKDROP_BODY: Record<Exclude<BackdropId, "none">, string> = {
   studio: `
   vec2 p = vUv - .5; p.x *= uRes.x / uRes.y;
-  vec3 c = uBg;
+  vec3 c = bg();
   c += vec3(.20, .16, .42) * smoothstep(.75, 0.0, length(p - vec2(-.35 + sin(uTime * .17) * .1, .28)));
   c += vec3(.06, .22, .30) * smoothstep(.65, 0.0, length(p - vec2(.42, -.26 + cos(uTime * .13) * .1)));
   c += .22 * smoothstep(.012, 0.0, abs(p.y + p.x * .35 - .18 - sin(uTime * .11) * .05)) * smoothstep(.8, 0.0, length(p));
-  o = vec4(c, 1.0);`,
+  o = vec4(floored(c), 1.0);`,
   text: `
   vec2 p = vUv - .5; p.x *= uRes.x / uRes.y;
-  vec3 c = uBg + vec3(.10, .08, .22) * smoothstep(.9, 0.0, length(p));
+  vec3 c = floored(bg() + vec3(.10, .08, .22) * smoothstep(.9, 0.0, length(p)));
   vec4 t = texture(uText, vUv);
   o = vec4(mix(c, t.rgb, t.a), 1.0);`,
   grid: `
   vec2 p = (vUv - .5) * uRes / min(uRes.x, uRes.y);
   vec2 g = abs(fract(p * 9.0 + vec2(0.0, uTime * .06)) - .5);
   float line = smoothstep(.46, .5, max(g.x, g.y));
-  o = vec4(uBg + vec3(.32, .36, .55) * line * smoothstep(1.1, .1, length(p)), 1.0);`,
+  o = vec4(floored(bg() + vec3(.32, .36, .55) * line * smoothstep(1.1, .1, length(p))), 1.0);`,
   shader: `
   vec3 c = texture(uSkin, (vUv - .5) * uRes / max(uRes.x, uRes.y) + .5).rgb;
-  o = vec4(c, 1.0);`,
+  o = vec4(floored(c), 1.0);`,
   solid: `
-  o = vec4(uBg, 1.0);`,
+  o = vec4(floored(bg()), 1.0);`,
 };
+
+/* the floor is drawn into the backdrop: a camera ray per pixel, and a soft disc of shade under every object */
+const BACKDROP_HEAD = `
+vec3 bg(){
+#ifdef GRADIENT
+  return mix(uBg, uBg2, smoothstep(0.0, 1.0, vUv.y));
+#else
+  return uBg;
+#endif
+}
+vec3 floored(vec3 c){
+#ifdef GROUND
+  vec3 ray = vec3((vUv - .5) * vec2(uView * uRes.x / uRes.y, uView), -10.0);
+  if (ray.y > -.02) return c;
+  float t = uFloor.x / ray.y;
+  vec2 hit = vec2(t * ray.x, 10.0 + t * ray.z);
+  float clear = 1.0;
+  for (int i = 0; i < 12; i++){
+    vec4 s = uShadow[i];
+    float d = length(hit - s.xy);
+    clear *= 1.0 - s.w * (1.0 - smoothstep(s.z * (1.0 - .85 * uFloor.y), s.z * (1.0 + 1.1 * uFloor.y) + .01, d));
+  }
+  float near = smoothstep(-30.0, 1.0, hit.y);
+  vec3 ground = uFloorColor * (.75 + .5 * near) * mix(.12, 1.0, clear);
+  return mix(c, ground, near);
+#else
+  return c;
+#endif
+}`;
 
 const backdropCache = new Map<string, string>();
 
-function backdropSource(id: Exclude<BackdropId, "none">): string {
-  let fs = backdropCache.get(id);
+function backdropSource(id: Exclude<BackdropId, "none">, gradient: boolean, ground: boolean): string {
+  const key = `${id}:${gradient ? 1 : 0}${ground ? 1 : 0}`;
+  let fs = backdropCache.get(key);
   if (!fs) {
     fs = shakeGlsl(`#version 300 es
+${gradient ? "#define GRADIENT" : ""}
+${ground ? "#define GROUND" : ""}
 precision highp float;
-uniform vec3 uBg; uniform vec2 uRes; uniform float uTime; uniform sampler2D uSkin; uniform sampler2D uText;
+uniform vec3 uBg; uniform vec3 uBg2; uniform vec2 uRes; uniform float uTime; uniform sampler2D uSkin; uniform sampler2D uText;
+uniform float uView; uniform vec2 uFloor; uniform vec3 uFloorColor; uniform vec4 uShadow[12];
 in vec2 vUv;
 out vec4 o;
+${BACKDROP_HEAD}
 void main(){${BACKDROP_BODY[id]}
 }`);
-    backdropCache.set(id, fs);
+    backdropCache.set(key, fs);
   }
   return fs;
 }
@@ -209,15 +269,18 @@ export function buildRuntimeScene(scene: ObjectScene, resolve: (skin: string) =>
     return project ? indexOf(skins, buildSkin(project)) : -1;
   };
 
+  const lights = compileLights(scene.lights);
   const objects = scene.objects.map((item) => {
     const def = MATERIAL_MAP[item.material] ?? MATERIALS[0]!;
     const k = skinIndex(item.skin);
     /* holograms are pure light: there is nothing to reflect or see into */
     const mapping: Mapping = def.kind === "hologram" && (item.mapping === "reflect" || item.mapping === "inside") ? "wrap" : item.mapping;
+    const fx = surfaceUniforms(def, item.surface, k < 0 ? null : item.tex);
     return {
       id: item.id,
-      g: indexOf(shapes, (SHAPE_MAP[item.shape] ?? SHAPES[0]!).spec()),
-      m: indexOf(programs, materialProgram(def.kind, k < 0 ? null : mapping)),
+      g: indexOf(shapes, shapeSpec(item.shape, item.geo, item.mods)),
+      m: indexOf(programs, materialProgram(def.kind, k < 0 ? null : mapping, fx !== null, lights.light !== null)),
+      ...(fx ? { fx } : {}),
       k,
       tint: hexToRgb(item.tint).map((v) => Math.round(v * 1000) / 1000),
       p: [...item.params],
@@ -233,7 +296,7 @@ export function buildRuntimeScene(scene: ObjectScene, resolve: (skin: string) =>
   if (scene.backdrop !== "none") {
     const skin = scene.backdrop === "shader" ? skinIndex(scene.backdropSkin) : -1;
     const id = scene.backdrop === "shader" && skin < 0 ? "studio" : scene.backdrop;
-    backdrop = { fs: backdropSource(id), skin };
+    backdrop = { fs: backdropSource(id, lights.gradient !== null, lights.ground !== null), skin };
   }
 
   return {
@@ -249,5 +312,8 @@ export function buildRuntimeScene(scene: ObjectScene, resolve: (skin: string) =>
     collide: scene.collide,
     drop: scene.layout === "drop",
     free: scene.layout === "free",
+    ...(lights.light ? { light: lights.light } : {}),
+    ...(lights.gradient && backdrop ? { bg2: lights.gradient } : {}),
+    ...(lights.ground && backdrop ? { ground: lights.ground } : {}),
   };
 }

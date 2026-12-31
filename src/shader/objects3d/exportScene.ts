@@ -16,6 +16,7 @@ import type { ShaderProject } from "../types";
 import geometrySource from "./runtime/geometry.js?raw";
 import layoutsSource from "./runtime/layouts.js?raw";
 import mathSource from "./runtime/math.js?raw";
+import modifiersSource from "./runtime/modifiers.js?raw";
 import stageSource from "./runtime/stage.js?raw";
 import textSource from "./runtime/text.js?raw";
 import { buildRuntimeScene, type LayoutId, type ObjectScene } from "./scene";
@@ -89,7 +90,7 @@ function chunksOf(source: string): Chunk[] {
 /** The runtime functions reachable from `entries`, in their original order. */
 export function shakeRuntime(entries: string[]): string {
   const stage = stageSource.replace(PREVIEW_ONLY, "");
-  const chunks = [mathSource, geometrySource, layoutsSource, textSource, stage].flatMap(chunksOf);
+  const chunks = [mathSource, geometrySource, modifiersSource, layoutsSource, textSource, stage].flatMap(chunksOf);
   const byName = new Map(chunks.map((c) => [c.name, c]));
   const used = new Set<Chunk>();
   const queue = [...entries];

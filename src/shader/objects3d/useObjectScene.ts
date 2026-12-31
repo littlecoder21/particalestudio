@@ -61,7 +61,7 @@ export function useObjectScene() {
 
   const duplicate = () => {
     if (!selected || scene.objects.length >= MAX_OBJECTS) return false;
-    const copy: ObjectItem = { ...selected, id: newId(), params: [...selected.params], x: Math.min(0.92, selected.x + 0.12), y: Math.min(0.9, selected.y + 0.1) };
+    const copy: ObjectItem = { ...selected, id: newId(), geo: { ...selected.geo }, mods: selected.mods.map((m) => ({ ...m, values: { ...m.values } })), params: [...selected.params], surface: { ...selected.surface }, tex: { ...selected.tex }, x: Math.min(0.92, selected.x + 0.12), y: Math.min(0.9, selected.y + 0.1) };
     setScene((s) => ({ ...s, objects: [...s.objects, copy] }));
     setSelectedId(copy.id);
     return true;

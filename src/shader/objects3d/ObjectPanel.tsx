@@ -4,15 +4,23 @@ import { PRESET_GROUPS, SHADER_PRESETS } from "../presets";
 import { presetThumbKey } from "../thumbs";
 import type { ShaderPreset } from "../types";
 import { useThumb } from "../useThumb";
+import { cleanGeometry, geometryParams, geometryValues } from "./geometry";
+import { LAMP_GROUPS, LIGHT_PARAMS, LIGHT_PRESETS, WORLD_GROUPS, cleanLights, presetOf } from "./lights";
 import { KINDS, MAPPINGS, MAPPING_LABELS, MATERIALS, MATERIAL_MAP, type Mapping } from "./materials";
+import ModifierPanel from "./ModifierPanel";
+import ParamControls from "./ParamControls";
+import { resolveValues } from "./params";
 import { BACKDROPS, CURRENT_SKIN, LAYOUTS, MAX_OBJECTS, NO_SKIN, type ObjectItem } from "./scene";
 import { useShapeThumb } from "./shapeThumbs";
 import { SHAPES, SHAPE_GROUPS, SHAPE_MAP, type ShapeGroup } from "./shapes";
+import { TEXTURE_PARAMS, cleanSurface, cleanTexture, surfaceParams, textureParams } from "./surface";
 import type { ObjectSceneApi } from "./useObjectScene";
 
-export type PanelTab = "shape" | "material" | "skin" | "scene";
+export type PanelTab = "shape" | "geometry" | "modifiers" | "material" | "skin" | "lights" | "scene";
 
 const percent = (v: number): string => `${Math.round(v * 100)}%`;
+const LAMPS = LIGHT_PARAMS.filter((p) => LAMP_GROUPS.includes(p.group));
+const WORLD = LIGHT_PARAMS.filter((p) => WORLD_GROUPS.includes(p.group));
 
 function Chips<T extends string>({ value, items, onPick, label }: { value: T; items: readonly (readonly [T, string])[]; onPick: (id: T) => void; label: string }) {
   return (
@@ -79,6 +87,9 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
   const [group, setGroup] = useState<"All" | ShapeGroup>("All");
   const [query, setQuery] = useState("");
   const [shelf, setShelf] = useState<string>(PRESET_GROUPS[0] ?? "All");
+
+  const lightValues = resolveValues(LIGHT_PARAMS, scene.lights);
+  const setLight = (id: string, value: number | boolean | string) => api.patchScene({ lights: cleanLights({ ...scene.lights, [id]: value }) });
 
   const full = () => showToast(`A scene holds ${MAX_OBJECTS} objects — delete one first`);
   const term = query.trim().toLowerCase();
@@ -152,13 +163,16 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
         onChange={onTab}
         tabs={[
           { id: "shape", label: "Shape" },
+          { id: "geometry", label: "Geometry" },
+          { id: "modifiers", label: "Modifiers" },
           { id: "material", label: "Material" },
           { id: "skin", label: "Skin" },
-          { id: "scene", label: "Scene" },
+          { id: "lights", label: "Lights" },
+          { id: "scene", label: "World" },
         ]}
       />
 
-      {!selected && tab !== "scene" && <p className="field-help">The stage is empty. Tap + to add an object.</p>}
+      {!selected && tab !== "scene" && tab !== "lights" && <p className="field-help">The stage is empty. Tap + to add an object.</p>}
 
       {tab === "shape" && selected && (
         <>
@@ -171,12 +185,32 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
           </div>
           <div className="shape-grid">
             {SHAPES.filter((s) => group === "All" || s.group === group).map((s) => (
-              <ShapeButton key={s.id} id={s.id} name={s.name} active={s.id === selected.shape} onPick={() => api.patchSelected({ shape: s.id })} />
+              <ShapeButton key={s.id} id={s.id} name={s.name} active={s.id === selected.shape} onPick={() => s.id !== selected.shape && api.patchSelected({ shape: s.id, geo: {} })} />
             ))}
           </div>
           <RangeControl label="Size" value={selected.size} min={0.3} max={2} step={0.01} display={percent(selected.size)} reset={1} onChange={(size) => api.patchSelected({ size })} />
         </>
       )}
+
+      {tab === "geometry" && selected && (
+        <>
+          <div className="object-row">
+            <span className="control-label">{SHAPE_MAP[selected.shape]?.name}</span>
+            <button type="button" className="choice-button" disabled={!Object.keys(selected.geo).length} onClick={() => api.patchSelected({ geo: {} })}>
+              Reset geometry
+            </button>
+          </div>
+          <ParamControls
+            key={selected.shape}
+            params={geometryParams(selected.shape)}
+            values={geometryValues(selected.shape, selected.geo)}
+            open={["Dimensions", "Shape"]}
+            onChange={(id, value) => api.patchSelected({ geo: cleanGeometry(selected.shape, { ...selected.geo, [id]: value }) })}
+          />
+        </>
+      )}
+
+      {tab === "modifiers" && selected && <ModifierPanel mods={selected.mods} onChange={(mods) => api.patchSelected({ mods })} />}
 
       {tab === "material" && selected && (
         <>
@@ -188,26 +222,45 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
               </button>
             ))}
           </div>
-          <ColorField label="Colour" value={selected.tint} onChange={(tint) => api.patchSelected({ tint })} />
           {(() => {
             const def = MATERIAL_MAP[selected.material] ?? MATERIALS[0]!;
-            return KINDS[def.kind].labels.map((label, i) => (
-              <RangeControl
-                key={label}
-                label={label}
-                value={selected.params[i]!}
-                min={0}
-                max={1}
-                step={0.01}
-                display={percent(selected.params[i]!)}
-                reset={def.params[i]}
-                onChange={(value) => {
-                  const params: ObjectItem["params"] = [...selected.params];
-                  params[i] = value;
-                  api.patchSelected({ params });
-                }}
-              />
-            ));
+            const kind = KINDS[def.kind];
+            const extra = surfaceParams(def);
+            const moved = Object.keys(selected.surface).length > 0 || selected.tint !== def.tint || selected.params.some((v, i) => v !== def.params[i]);
+            return (
+              <>
+                <div className="object-row">
+                  <span className="control-label">{def.name}</span>
+                  <button type="button" className="choice-button" disabled={!moved} onClick={() => api.setMaterial(def.id)}>
+                    Reset material
+                  </button>
+                </div>
+                <ColorField label="Base colour" value={selected.tint} onChange={(tint) => api.patchSelected({ tint })} />
+                {kind.labels.map((label, i) => (
+                  <RangeControl
+                    key={`${def.id}-${label}`}
+                    label={label}
+                    value={selected.params[i]!}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    display={kind.readouts?.[i]?.(selected.params[i]!) ?? percent(selected.params[i]!)}
+                    reset={def.params[i]}
+                    onChange={(value) => {
+                      const params: ObjectItem["params"] = [...selected.params];
+                      params[i] = value;
+                      api.patchSelected({ params });
+                    }}
+                  />
+                ))}
+                <ParamControls
+                  key={def.id}
+                  params={extra}
+                  values={resolveValues(extra, selected.surface)}
+                  onChange={(id, value) => api.patchSelected({ surface: cleanSurface(def, { ...selected.surface, [id]: value }) })}
+                />
+              </>
+            );
           })()}
         </>
       )}
@@ -224,9 +277,30 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
               />
               <RangeControl label="Skin strength" value={selected.mix} min={0} max={1} step={0.01} display={percent(selected.mix)} reset={0.9} onChange={(mix) => api.patchSelected({ mix })} />
               <RangeControl label="Skin zoom" value={selected.skinScale} min={0.2} max={3} step={0.01} reset={1} onChange={(skinScale) => api.patchSelected({ skinScale })} />
+              <ParamControls
+                flat
+                params={textureParams(selected.mapping)}
+                values={resolveValues(TEXTURE_PARAMS, selected.tex)}
+                onChange={(id, value) => api.patchSelected({ tex: cleanTexture({ ...selected.tex, [id]: value }) })}
+              />
             </>
           )}
           {skinPicker(selected.skin, (skin) => api.patchSelected({ skin }), true)}
+        </>
+      )}
+
+      {tab === "lights" && (
+        <>
+          <Chips
+            label="Lighting set-up"
+            value={presetOf(scene.lights)}
+            items={LIGHT_PRESETS.map((p) => [p.id, p.name] as const)}
+            onPick={(id) => api.patchScene({ lights: { ...LIGHT_PRESETS.find((p) => p.id === id)!.values } })}
+          />
+          <ParamControls params={LAMPS} values={lightValues} open={["Key light"]} onChange={setLight} />
+          <button type="button" className="svg-upload-button secondary" disabled={!Object.keys(scene.lights).length} onClick={() => api.patchScene({ lights: {} })}>
+            Reset lights and environment
+          </button>
         </>
       )}
 
@@ -243,6 +317,8 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
               <textarea rows={2} maxLength={80} value={scene.text} onChange={(e) => api.patchScene({ text: e.target.value })} />
             </label>
           )}
+          {scene.backdrop === "none" && <p className="field-help">A gradient and a floor need a backdrop: pick one above to see them.</p>}
+          <ParamControls params={WORLD} values={lightValues} onChange={setLight} />
           <RangeControl label="Spin" value={scene.spin} min={0} max={3} step={0.05} reset={1} onChange={(spin) => api.patchScene({ spin })} />
           <RangeControl label="Float" value={scene.float} min={0} max={3} step={0.05} reset={1} onChange={(float) => api.patchScene({ float })} />
           <ToggleRow title="Collisions" description="Objects bump into each other" enabled={scene.collide} onChange={(collide) => api.patchScene({ collide })} />
