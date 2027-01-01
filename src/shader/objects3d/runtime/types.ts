@@ -36,6 +36,10 @@ export interface RuntimeObject {
   y: number;
   /** uniforms of the extended material shader; absent while every extra control is neutral */
   fx?: Record<string, number | number[]>;
+  /** transform beyond the layout spot; absent at rest */
+  t?: { hold: number; local: number; off: number[]; q: number[]; k: number[]; piv: number[]; parent: number };
+  /** cannot be grabbed */
+  lock?: number;
 }
 
 export interface RuntimeScene {

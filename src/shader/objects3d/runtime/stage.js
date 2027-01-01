@@ -1,4 +1,4 @@
-import { clamp, modelMatrix, spin } from "./math.js";
+import { clamp, modelMatrix, qMul, spin } from "./math.js";
 import { buildShape } from "./geometry.js";
 
 export const FULL_VS = `#version 300 es
@@ -14,6 +14,22 @@ in vec3 vN;
 out vec4 o;
 void main(){ o = vec4(normalize(vN) * 0.5 + 0.5, 1.0); }`;
 export const VIEW = 2 * Math.tan(Math.PI / 12) * 10;
+const REST = [1, 1, 1];
+/* a vector turned by a quaternion */
+function turned(q, v) {
+  const r = qMul(qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]);
+  return [r[0], r[1], r[2]];
+}
+/* where the mesh is drawn: rotation and scale happen about the pivot, not the middle */
+function centre(b) {
+  const t = b.o.t;
+  if (!t) return b.p;
+  const moved = turned(b.dq, [t.piv[0] * t.k[0], t.piv[1] * t.k[1], t.piv[2] * t.k[2]]);
+  return [0, 1, 2].map((m) => b.p[m] + b.s * (t.piv[m] - moved[m]));
+}
+const widest = (o) => (o.t ? Math.max(o.t.k[0], o.t.k[1], o.t.k[2]) : 1);
+/* followers ride their parent: nothing else moves them */
+const follows = (o) => !!o.t && o.t.parent >= 0;
 
 /* kit: { build: {family: fn}, layout: fn, text?: fn, area?, pointer?, maxDpr?, onSelect?, onMove?, onError? } */
 export function createStage(canvas, kit) {
@@ -199,19 +215,31 @@ export function createStage(canvas, kit) {
     run();
   }
   function screenOf(b) {
-    const k = 10 / (10 - b.p[2]);
-    return [((b.p[0] * k) / viewW + 0.5) * W, (0.5 - (b.p[1] * k) / VIEW) * H, ((b.s * k) / VIEW) * H * 0.6];
+    const c = b.c || b.p, k = 10 / Math.max(1, 10 - c[2]);
+    return [((c[0] * k) / viewW + 0.5) * W, (0.5 - (c[1] * k) / VIEW) * H, ((b.s * widest(b.o) * k) / VIEW) * H * 0.6];
   }
   function step(dt) {
     const n = bodies.length;
     bodies.forEach((b, i) => {
       const f = kit.layout(b.o, i, n, clock, W / H), k = (10 - f[3]) / 10;
       const goal = [(f[0] - 0.5) * viewW * k, (0.5 - f[1]) * VIEW * k + Math.sin(clock * 0.9 + i * 1.3) * 0.08 * scene.float, f[3]];
-      const size = f[2] * VIEW * k;
+      const size = f[2] * VIEW * k, t = b.o.t, fixed = !!t && t.hold === 1;
+      b.off = t ? (t.local ? turned(t.q, t.off) : t.off) : null;
+      /* held objects do not bob; home is the layout spot before any offset of the object's own */
+      if (fixed) goal[1] -= Math.sin(clock * 0.9 + i * 1.3) * 0.08 * scene.float;
+      b.home = goal.slice();
+      if (b.off) for (let m = 0; m < 3; m++) goal[m] += b.off[m];
+      b.goal = goal;
       const held = drag !== null && drag.b === b;
       b.free = Math.max(0, b.free - dt);
       if (held) {
         for (let m = 0; m < 3; m++) b.v[m] *= Math.exp(-8 * dt);
+      } else if (fixed) {
+        const ease = 1 - Math.exp(-14 * dt);
+        for (let m = 0; m < 3; m++) {
+          b.p[m] += (goal[m] - b.p[m]) * ease;
+          b.v[m] = 0;
+        }
       } else {
         if (scene.drop) {
           b.v[1] -= 9 * dt;
@@ -222,7 +250,7 @@ export function createStage(canvas, kit) {
         }
         for (let m = 0; m < 3; m++) b.p[m] += b.v[m] * dt;
       }
-      if (scene.drop || b.free > 0) {
+      if (!fixed && (scene.drop || b.free > 0)) {
         const r = b.s * 0.55, wall = Math.max(0, viewW / 2 - r), floor = (scene.ground ? scene.ground.y : -VIEW / 2) + r;
         if (Math.abs(b.p[0]) > wall) {
           b.p[0] = Math.sign(b.p[0]) * wall;
@@ -238,11 +266,17 @@ export function createStage(canvas, kit) {
         if (b.p[1] > VIEW / 2 - r && b.v[1] > 0) b.v[1] *= -0.6;
       }
       b.s += (size - b.s) * (1 - Math.exp(-7 * dt));
-      const turn = scene.drop || held || still ? 0 : scene.spin;
+      const turn = scene.drop || held || still || fixed ? 0 : scene.spin;
       const base = [(0.18 + (i % 3) * 0.06) * turn, (0.42 - (i % 2) * 0.7) * turn, 0.05 * turn];
       const ease = 1 - Math.exp(-(held ? 6 : 1.4) * dt);
       b.w = b.w.map((x, m) => x + (base[m] - x) * ease);
-      b.q = spin(b.q, b.w, dt);
+      if (fixed) {
+        /* unwind to square, so the angle on screen is the angle that was set */
+        const near = 1 - Math.exp(-10 * dt), sign = b.q[3] < 0 ? -1 : 1;
+        const q = b.q.map((x, m) => x * sign + ((m === 3 ? 1 : 0) - x * sign) * near), l = Math.hypot(q[0], q[1], q[2], q[3]);
+        b.q = q.map((x) => x / l);
+        b.w = [0, 0, 0];
+      } else b.q = spin(b.q, b.w, dt);
       /* a soft spring the surface hangs on, used by jelly-like materials */
       for (let m = 0; m < 3; m++) {
         b.lv[m] += ((clamp(b.v[m] * 0.05, -0.4, 0.4) - b.lag[m]) * 190 - b.lv[m] * 7) * dt;
@@ -250,16 +284,41 @@ export function createStage(canvas, kit) {
       }
       b.hot += ((hover === b || held ? 1 : 0) - b.hot) * (1 - Math.exp(-10 * dt));
     });
+    bodies.forEach((b) => {
+      b.tq = b.o.t ? b.o.t.q : [0, 0, 0, 1];
+      b.dq = b.o.t ? qMul(b.q, b.o.t.q) : b.q;
+    });
+    /* A follower keeps its place beside the parent, and the parent's set rotation and scale swing it round. Idle spin
+       stays each object's own. Parents are placed first, however long the chain is. */
+    const placed = new Set();
+    const attach = (b) => {
+      if (placed.has(b)) return;
+      placed.add(b);
+      const lead = follows(b.o) ? bodies[b.o.t.parent] : null;
+      if (!lead) return;
+      attach(lead);
+      const k = lead.o.t ? lead.o.t.k : REST;
+      const rel = turned(lead.tq, [0, 1, 2].map((m) => (b.goal[m] - lead.home[m]) * k[m]));
+      b.p = [0, 1, 2].map((m) => lead.p[m] + rel[m]);
+      b.v = [0, 0, 0];
+      b.dq = qMul(lead.tq, b.dq);
+      b.tq = qMul(lead.tq, b.tq);
+    };
+    bodies.forEach(attach);
+    bodies.forEach((b) => {
+      b.c = centre(b);
+    });
     if (!scene.collide) return;
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
       const A = bodies[i], B = bodies[j];
+      if (follows(A.o) || follows(B.o)) continue;
       const d = [B.p[0] - A.p[0], B.p[1] - A.p[1], B.p[2] - A.p[2]];
       const len = Math.hypot(d[0], d[1], d[2]) || 0.001, min = (A.s + B.s) * 0.48;
       if (len >= min) continue;
       const push = (min - len) * 0.5, u = [d[0] / len, d[1] / len];
       const rel = (B.v[0] - A.v[0]) * u[0] + (B.v[1] - A.v[1]) * u[1];
       for (const [body, sign] of [[A, -1], [B, 1]]) {
-        if (drag && drag.b === body) continue;
+        if ((drag && drag.b === body) || body.o.lock || (body.o.t && body.o.t.hold)) continue;
         for (let m = 0; m < 2; m++) {
           body.p[m] += sign * u[m] * push;
           if (rel < 0) body.v[m] -= sign * u[m] * rel * 0.8;
@@ -306,10 +365,11 @@ export function createStage(canvas, kit) {
     const x0 = clamp(Math.floor((sx - R) * dpr), 0, BW), x1 = clamp(Math.ceil((sx + R) * dpr), 0, BW);
     const y0 = clamp(Math.floor((H - sy - R) * dpr), 0, BH), y1 = clamp(Math.ceil((H - sy + R) * dpr), 0, BH);
     if (x1 <= x0 || y1 <= y0) return;
-    const M = modelMatrix(b.q, b.p, b.s * (1 + b.hot * 0.05));
+    const M = modelMatrix(b.dq || b.q, b.c || b.p, b.s * (1 + b.hot * 0.05)), k = o.t ? o.t.k : REST;
+    if (o.t) for (let c = 0; c < 3; c++) for (let row = 0; row < 3; row++) M[c * 4 + row] *= k[c];
     const lag = [0, 4, 8].map((c) => (M[c] * b.lag[0] + M[c + 1] * b.lag[1] + M[c + 2] * b.lag[2]) / (Math.hypot(M[c], M[c + 1], M[c + 2]) || 1));
     const values = {
-      uProj: proj, uModel: M, uTime: clock, uP: o.p, uLag: lag, uShell: 0, uTint: o.tint, uMix: o.mix, uScale: o.scale,
+      uProj: proj, uModel: M, uInv: o.t ? k.map((x) => 1 / (x * x)) : REST, uTime: clock, uP: o.p, uLag: lag, uShell: 0, uTint: o.tint, uMix: o.mix, uScale: o.scale,
       uRes: [BW, BH], uCenter: [sx * dpr, (H - sy) * dpr], uPx: r * dpr, uHot: b.hot, uScene: 0, uBack: 1, uSkin: 2,
       ...o.fx, ...scene.light,
     };
@@ -371,12 +431,13 @@ export function createStage(canvas, kit) {
   function shadows(g) {
     const out = new Float32Array(48);
     bodies.slice(0, 12).forEach((b, i) => {
-      const height = b.p[1] - g.y, lift = Math.max(0, height);
-      const sunk = clamp(1 + height / Math.max(0.2, b.s * 0.5), 0, 1);
+      const c = b.c || b.p, size = b.s * widest(b.o);
+      const height = c[1] - g.y, lift = Math.max(0, height);
+      const sunk = clamp(1 + height / Math.max(0.2, size * 0.5), 0, 1);
       out.set([
-        b.p[0] - (g.light[0] / g.light[1]) * lift * 0.6,
-        b.p[2] - (g.light[2] / g.light[1]) * lift * 0.6,
-        b.s * 0.55 * (1 + g.softness * lift * 0.3),
+        c[0] - (g.light[0] / g.light[1]) * lift * 0.6,
+        c[2] - (g.light[2] / g.light[1]) * lift * 0.6,
+        size * 0.55 * (1 + g.softness * lift * 0.3),
         (g.intensity * sunk) / (1 + lift * 0.22),
       ], i * 4);
     });
@@ -403,7 +464,7 @@ export function createStage(canvas, kit) {
       }
     }
     resolve(0, 0, BW, BH);
-    for (const b of [...bodies].sort((a, c) => a.p[2] - c.p[2])) draw(b);
+    for (const b of [...bodies].sort((a, c) => (a.c || a.p)[2] - (c.c || c.p)[2])) draw(b);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, targets.resolve);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     gl.blitFramebuffer(0, 0, BW, BH, 0, 0, BW, BH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -460,7 +521,13 @@ export function createStage(canvas, kit) {
   }
   function down(e) {
     if (e.button || busy(e)) return;
-    const [x, y] = at(e), b = pick(x, y);
+    const [x, y] = at(e);
+    const b = pick(x, y);
+    /* locked and following objects can be chosen but not dragged */
+    if (b && (b.o.lock || follows(b.o))) {
+      if (kit.onSelect) kit.onSelect(b.id);
+      return;
+    }
     /* empty space turns everything, but not when it is part of someone else's content */
     if (!b && (e.pointerType === "touch" || (shared && e.target !== canvas))) return;
     e.preventDefault();
@@ -479,6 +546,7 @@ export function createStage(canvas, kit) {
     const [x, y] = at(e);
     if (!drag) {
       hover = e.pointerType === "touch" || busy(e) ? null : pick(x, y);
+      if (hover && (hover.o.lock || follows(hover.o))) hover = null;
       area.style.cursor = hover ? "grab" : "";
       return;
     }
@@ -512,15 +580,25 @@ export function createStage(canvas, kit) {
     b.free = 1.4;
     if (!scene.free || bodies.length < 2) return;
     /* free layout: the object stays where it was thrown */
-    const [sx, sy] = screenOf(b);
-    b.o.x = clamp((sx + (b.v[0] / viewW) * W * 0.2) / W, 0.08, 0.92);
-    b.o.y = clamp((sy - (b.v[1] / VIEW) * H * 0.2) / H, 0.1, 0.9);
+    /* the layout spot is where it was let go, less any offset it carries */
+    const off = b.off || [0, 0, 0], sx = ((b.p[0] - off[0]) / viewW + 0.5) * W, sy = (0.5 - (b.p[1] - off[1]) / VIEW) * H;
+    if (b.o.t && b.o.t.hold) b.v = [0, 0, 0];
+    const x = clamp((sx + (b.v[0] / viewW) * W * 0.2) / W, 0.08, 0.92), y = clamp((sy - (b.v[1] / VIEW) * H * 0.2) / H, 0.1, 0.9);
+    for (const other of bodies) {
+      let lead = other;
+      for (let hop = 0; hop < bodies.length && follows(lead.o) && lead !== b; hop++) lead = bodies[lead.o.t.parent];
+      if (lead !== b || other === b) continue;
+      other.o.x += x - b.o.x;
+      other.o.y += y - b.o.y;
+    }
+    b.o.x = x;
+    b.o.y = y;
     b.free = 0;
     if (kit.onMove) kit.onMove(b.id, b.o.x, b.o.y);
   }
   function touch(e) {
-    const [x, y] = at(e.touches[0]);
-    if (!busy(e) && pick(x, y)) e.preventDefault();
+    const [x, y] = at(e.touches[0]), b = busy(e) ? null : pick(x, y);
+    if (b && !b.o.lock && !follows(b.o)) e.preventDefault();
   }
   function leave() {
     if (!drag) hover = null;

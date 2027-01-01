@@ -8,6 +8,7 @@ import type { ParamValues } from "./params";
 import { cleanModifiers, type Modifier } from "./modifiers";
 import { cleanSurface, cleanTexture, surfaceUniforms } from "./surface";
 import type { RuntimeProgram, RuntimeScene, RuntimeSkin, ShapeSpec } from "./runtime/types";
+import { canFollow, cleanPose, compileTransform } from "./transform";
 import { shakeGlsl } from "./shake";
 import { SHAPE_MAP, SHAPES } from "./shapes";
 import { buildSkin } from "./skin";
@@ -48,6 +49,14 @@ export interface ObjectItem {
   /** position in the free layout, as fractions of the stage */
   x: number;
   y: number;
+  /** "" shows the shape's name */
+  name: string;
+  hidden: boolean;
+  locked: boolean;
+  /** offset, rotation, per-axis scale and pivot moved away from rest */
+  pose: ParamValues;
+  /** id of the object this one follows, "" for none */
+  parent: string;
 }
 
 export interface ObjectScene {
@@ -63,6 +72,8 @@ export interface ObjectScene {
   collide: boolean;
   /** lights, environment and ground moved away from the studio set-up */
   lights: ParamValues;
+  /** dragging and position sliders land on a grid */
+  snap: boolean;
 }
 
 export const MAX_OBJECTS = 12;
@@ -90,6 +101,11 @@ export function makeObject(shape: string, material: string, patch: Partial<Objec
     skinScale: 1,
     x: 0.5,
     y: 0.5,
+    name: "",
+    hidden: false,
+    locked: false,
+    pose: {},
+    parent: "",
     ...patch,
   };
 }
@@ -119,6 +135,7 @@ export function defaultScene(): ObjectScene {
     float: 1,
     collide: true,
     lights: {},
+    snap: false,
   };
 }
 
@@ -152,8 +169,17 @@ export function readScene(value: unknown): ObjectScene {
       skinScale: num(entry.skinScale, 1, 0.2, 3),
       x: num(entry.x, 0.5, 0, 1),
       y: num(entry.y, 0.5, 0, 1),
+      name: typeof entry.name === "string" ? entry.name.slice(0, 40) : "",
+      hidden: entry.hidden === true,
+      locked: entry.locked === true,
+      pose: cleanPose(entry.pose),
+      parent: typeof entry.parent === "string" ? entry.parent : "",
     }];
   });
+  /* drop links to objects that are not there, and any that go round in a circle */
+  for (const item of objects) {
+    if (item.parent && (!objects.some((o) => o.id === item.parent) || !canFollow(objects, item.id, item.parent))) item.parent = "";
+  }
   return {
     version: 1,
     objects,
@@ -166,6 +192,7 @@ export function readScene(value: unknown): ObjectScene {
     float: num(raw.float, 1, 0, 3),
     collide: raw.collide !== false,
     lights: cleanLights(raw.lights),
+    snap: raw.snap === true,
   };
 }
 
@@ -173,7 +200,7 @@ const pick = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list
 
 /** A fresh mix of shapes and materials, keeping the count and each object's skin. */
 export function shuffleScene(scene: ObjectScene): ObjectScene {
-  return { ...scene, objects: scene.objects.map((item) => applyMaterial({ ...item, shape: pick(SHAPES).id, geo: {}, mods: [] }, pick(MATERIALS).id)) };
+  return { ...scene, objects: scene.objects.map((item) => (item.locked ? item : applyMaterial({ ...item, shape: pick(SHAPES).id, geo: {}, mods: [] }, pick(MATERIALS).id))) };
 }
 
 /* ───────────── compile ───────────── */
@@ -270,7 +297,8 @@ export function buildRuntimeScene(scene: ObjectScene, resolve: (skin: string) =>
   };
 
   const lights = compileLights(scene.lights);
-  const objects = scene.objects.map((item) => {
+  const shown = scene.objects.filter((item) => !item.hidden);
+  const objects = shown.map((item) => {
     const def = MATERIAL_MAP[item.material] ?? MATERIALS[0]!;
     const k = skinIndex(item.skin);
     /* holograms are pure light: there is nothing to reflect or see into */
@@ -289,8 +317,16 @@ export function buildRuntimeScene(scene: ObjectScene, resolve: (skin: string) =>
       scale: item.skinScale,
       x: item.x,
       y: item.y,
+      ...transformOf(item),
+      ...(item.locked ? { lock: 1 } : {}),
     };
   });
+
+  function transformOf(item: ObjectItem) {
+    const parent = item.parent && canFollow(scene.objects, item.id, item.parent) ? shown.findIndex((o) => o.id === item.parent) : -1;
+    const t = compileTransform(item.pose, parent);
+    return t ? { t } : {};
+  }
 
   let backdrop: RuntimeScene["backdrop"] = null;
   if (scene.backdrop !== "none") {

@@ -8,19 +8,23 @@ import { cleanGeometry, geometryParams, geometryValues } from "./geometry";
 import { LAMP_GROUPS, LIGHT_PARAMS, LIGHT_PRESETS, WORLD_GROUPS, cleanLights, presetOf } from "./lights";
 import { KINDS, MAPPINGS, MAPPING_LABELS, MATERIALS, MATERIAL_MAP, type Mapping } from "./materials";
 import ModifierPanel from "./ModifierPanel";
+import ObjectsTab, { objectName } from "./ObjectsTab";
 import ParamControls from "./ParamControls";
 import { resolveValues } from "./params";
+import SavedTab from "./SavedTab";
 import { BACKDROPS, CURRENT_SKIN, LAYOUTS, MAX_OBJECTS, NO_SKIN, type ObjectItem } from "./scene";
 import { useShapeThumb } from "./shapeThumbs";
 import { SHAPES, SHAPE_GROUPS, SHAPE_MAP, type ShapeGroup } from "./shapes";
 import { TEXTURE_PARAMS, cleanSurface, cleanTexture, surfaceParams, textureParams } from "./surface";
 import type { ObjectSceneApi } from "./useObjectScene";
 
-export type PanelTab = "shape" | "geometry" | "modifiers" | "material" | "skin" | "lights" | "scene";
+export type PanelTab = "shape" | "geometry" | "modifiers" | "material" | "skin" | "objects" | "lights" | "scene" | "saved";
 
 const percent = (v: number): string => `${Math.round(v * 100)}%`;
 const LAMPS = LIGHT_PARAMS.filter((p) => LAMP_GROUPS.includes(p.group));
 const WORLD = LIGHT_PARAMS.filter((p) => WORLD_GROUPS.includes(p.group));
+/** tabs that edit the selected object, and so have nothing to show without one */
+const PER_OBJECT: PanelTab[] = ["shape", "geometry", "modifiers", "material", "skin"];
 
 function Chips<T extends string>({ value, items, onPick, label }: { value: T; items: readonly (readonly [T, string])[]; onPick: (id: T) => void; label: string }) {
   return (
@@ -47,11 +51,11 @@ function ShapeButton({ id, name, active, onPick }: { id: string; name: string; a
   );
 }
 
-function ObjectChip({ item, active, onPick }: { item: ObjectItem; active: boolean; onPick: () => void }) {
+function ObjectChip({ item, name, active, onPick }: { item: ObjectItem; name: string; active: boolean; onPick: () => void }) {
   const thumb = useShapeThumb(item.shape);
-  const label = `${SHAPE_MAP[item.shape]?.name ?? item.shape}, ${MATERIAL_MAP[item.material]?.name ?? item.material}`;
+  const label = `${name}, ${MATERIAL_MAP[item.material]?.name ?? item.material}${item.hidden ? ", hidden" : ""}${item.locked ? ", locked" : ""}`;
   return (
-    <button type="button" className={`object-chip ${active ? "active" : ""}`} aria-pressed={active} aria-label={label} title={label} onClick={onPick}>
+    <button type="button" className={`object-chip ${active ? "active" : ""} ${item.hidden ? "dim" : ""} ${item.locked ? "locked" : ""}`} aria-pressed={active} aria-label={label} title={label} onClick={onPick}>
       {thumb ? <img src={thumb} alt="" draggable={false} /> : null}
       <i style={{ background: item.tint }} />
     </button>
@@ -91,6 +95,7 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
   const lightValues = resolveValues(LIGHT_PARAMS, scene.lights);
   const setLight = (id: string, value: number | boolean | string) => api.patchScene({ lights: cleanLights({ ...scene.lights, [id]: value }) });
 
+  const locked = !!selected?.locked;
   const full = () => showToast(`A scene holds ${MAX_OBJECTS} objects — delete one first`);
   const term = query.trim().toLowerCase();
   const pool = shelf === "Mine" ? customPresets : SHADER_PRESETS;
@@ -135,17 +140,23 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
       <div className="object-bar">
         <div className="object-chips">
           {scene.objects.map((item) => (
-            <ObjectChip key={item.id} item={item} active={item.id === selected?.id} onPick={() => api.select(item.id)} />
+            <ObjectChip key={item.id} item={item} name={objectName(scene.objects, item)} active={item.id === selected?.id} onPick={() => api.select(item.id)} />
           ))}
           <button type="button" className="object-chip add" aria-label="Add object" title="Add object" onClick={() => !api.add() && full()}>
             +
           </button>
         </div>
         <div className="object-actions">
+          <button type="button" className="choice-button" disabled={!api.canUndo} onClick={api.undo}>
+            Undo
+          </button>
+          <button type="button" className="choice-button" disabled={!api.canRedo} onClick={api.redo}>
+            Redo
+          </button>
           <button type="button" className="choice-button" disabled={!selected} onClick={() => !api.duplicate() && full()}>
             Duplicate
           </button>
-          <button type="button" className="choice-button" disabled={!selected} onClick={api.remove}>
+          <button type="button" className="choice-button" disabled={!selected || selected.locked} onClick={api.remove}>
             Delete
           </button>
           <button type="button" className="choice-button" onClick={api.shuffle}>
@@ -167,14 +178,26 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
           { id: "modifiers", label: "Modifiers" },
           { id: "material", label: "Material" },
           { id: "skin", label: "Skin" },
+          { id: "objects", label: "Objects" },
           { id: "lights", label: "Lights" },
           { id: "scene", label: "World" },
+          { id: "saved", label: "Saved" },
         ]}
       />
 
-      {!selected && tab !== "scene" && tab !== "lights" && <p className="field-help">The stage is empty. Tap + to add an object.</p>}
+      {!selected && PER_OBJECT.includes(tab) && <p className="field-help">The stage is empty. Tap + to add an object.</p>}
+      {locked && PER_OBJECT.includes(tab) && (
+        <div className="object-row">
+          <p className="object-note">This object is locked.</p>
+          <button type="button" className="choice-button" onClick={() => api.flag(selected!.id, { locked: false })}>
+            Unlock
+          </button>
+        </div>
+      )}
+      {tab === "objects" && <ObjectsTab api={api} />}
+      {tab === "saved" && <SavedTab api={api} showToast={showToast} />}
 
-      {tab === "shape" && selected && (
+      {tab === "shape" && selected && !locked && (
         <>
           <div className="family-row">
             {(["All", ...SHAPE_GROUPS] as const).map((name) => (
@@ -192,7 +215,7 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
         </>
       )}
 
-      {tab === "geometry" && selected && (
+      {tab === "geometry" && selected && !locked && (
         <>
           <div className="object-row">
             <span className="control-label">{SHAPE_MAP[selected.shape]?.name}</span>
@@ -210,9 +233,9 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
         </>
       )}
 
-      {tab === "modifiers" && selected && <ModifierPanel mods={selected.mods} onChange={(mods) => api.patchSelected({ mods })} />}
+      {tab === "modifiers" && selected && !locked && <ModifierPanel mods={selected.mods} onChange={(mods) => api.patchSelected({ mods })} />}
 
-      {tab === "material" && selected && (
+      {tab === "material" && selected && !locked && (
         <>
           <div className="material-grid">
             {MATERIALS.map((m) => (
@@ -265,7 +288,7 @@ export default function ObjectPanel({ api, tab, onTab, customPresets, currentNam
         </>
       )}
 
-      {tab === "skin" && selected && (
+      {tab === "skin" && selected && !locked && (
         <>
           {selected.skin !== NO_SKIN && (
             <>

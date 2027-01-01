@@ -52,6 +52,7 @@ layout(location=1) in vec3 aNor;
 layout(location=2) in vec3 aSoft;
 uniform mat4 uProj; uniform mat4 uModel;
 uniform vec4 uP; uniform vec3 uLag; uniform float uTime; uniform float uShell;
+uniform vec3 uInv;
 #ifdef EXTRA
 uniform float uDistort;
 #endif
@@ -65,7 +66,7 @@ ${def.deform ?? ""}
   p += d * (noise(p * 4.0 + vec3(0.0, uTime * .6, 0.0)) - .5) * uDistort * .4;
 #endif
   vec4 w = uModel * vec4(p, 1.0);
-  vec3 wn = mat3(uModel) * n;
+  vec3 wn = mat3(uModel) * (n * uInv);
 ${def.lift ?? ""}
   vW = w.xyz; vN = wn;
   gl_Position = uProj * vec4(w.xyz - vec3(0.0, 0.0, 10.0), 1.0);

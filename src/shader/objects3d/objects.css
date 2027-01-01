@@ -126,3 +126,22 @@
 .modifier-card header label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .modifier-card header input { width: 18px; height: 18px; accent-color: #9d7bff; }
 .modifier-card.off > :not(header) { opacity: .45; }
+
+/* scene management */
+.object-chip.dim { opacity: .4; }
+.object-chip.locked { border-style: dotted; border-color: #e8b86d; }
+.object-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.object-line { display: flex; align-items: center; gap: 6px; padding: 6px; background: rgba(255, 255, 255, .025); border: 1px solid var(--line); border-radius: 12px; }
+.object-line.active { border-color: #bd9cff; }
+.object-line.dim .object-name { opacity: .5; }
+.object-line .choice-button { flex: none; }
+.object-line .choice-button:disabled { opacity: .4; cursor: default; }
+.object-name { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 4px; overflow: hidden; background: none; border: 0; color: inherit; font: inherit; font-size: 13px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+button.object-name { cursor: pointer; }
+.object-name i { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.object-text { display: grid; gap: 6px; }
+.saved-shelf { display: grid; gap: 8px; }
+.saved-add { display: flex; gap: 6px; }
+.saved-add .object-text { flex: 1; min-width: 0; }
+.saved-add .choice-button:disabled { opacity: .4; cursor: default; }
+@media (pointer: coarse) { .object-panel .object-text input { font-size: 16px; } }
